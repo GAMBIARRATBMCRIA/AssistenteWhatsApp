@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import br.com.assistentezap.di.graph
 import br.com.assistentezap.diagnostics.Logger
+import kotlinx.coroutines.launch
 
 /** Serviço fino (ARCHITECTURE §3): registra o [A11yBridge] e repassa teclas ao [KeyEventHub]. */
 class AssistantAccessibilityService : AccessibilityService() {
@@ -21,6 +22,11 @@ class AssistantAccessibilityService : AccessibilityService() {
                 "settext" -> {
                     val e = g.a11y.snapshot()?.walk()?.firstOrNull { it.shortId == "entry" }
                     Logger.i("Debug", "settext → ${e?.let { n -> g.a11y.setText(n, i.getStringExtra("text").orEmpty()) }}")
+                }
+                // Injeta uma fala no diálogo real SEM trazer o app para a frente nem tocar na tela (não atrapalha a gravação do WhatsApp).
+                "say" -> g.appScope.launch {
+                    g.dialog.handleText(i.getStringExtra("text").orEmpty())
+                    Logger.i("Debug", "say → estado=${g.dialog.state.value::class.simpleName}")
                 }
                 "click" -> {
                     val id = i.getStringExtra("id")

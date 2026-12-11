@@ -12,6 +12,8 @@ class SwitchingGateway(
     private fun cur() = if (isDemo()) demo else real
     override val supportsAudio: Boolean get() = cur().supportsAudio
     override val supportsRecording: Boolean get() = cur().supportsRecording
+    override val supportsHistory: Boolean get() = cur().supportsHistory
+    override suspend fun readChat(contactName: String, todayOnly: Boolean) = cur().readChat(contactName, todayOnly)
     override suspend fun reply(chatKey: String?, contactName: String, text: String) = cur().reply(chatKey, contactName, text)
     override suspend fun openChat(contactName: String) = cur().openChat(contactName)
     override suspend fun playVoice(contactName: String?, ordinal: Int?) = cur().playVoice(contactName, ordinal)

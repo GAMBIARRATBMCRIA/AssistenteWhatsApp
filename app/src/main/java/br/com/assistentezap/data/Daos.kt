@@ -74,6 +74,10 @@ interface MessageCacheDao {
 
     @Query("DELETE FROM message_cache WHERE expiresAt <= :now")
     suspend fun deleteExpired(now: Long): Int
+
+    /** Nomes de remetentes no cache (lidas ou não, dentro do TTL) → léxico de remetentes (PHASE_07). */
+    @Query("SELECT DISTINCT senderName FROM message_cache WHERE expiresAt > :now")
+    suspend fun recentSenders(now: Long): List<String>
 }
 
 @Dao

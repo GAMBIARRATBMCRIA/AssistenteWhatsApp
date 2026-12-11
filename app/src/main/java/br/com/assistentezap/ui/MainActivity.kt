@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
     /** Extras de depuração silenciosa (adb): `openchat`, `checkstore`. */
     private fun handleDebugExtras(i: Intent) {
         val g = applicationContext.graph
+        // Depuração (adb): `--es sayx "frase"` injeta a fala no diálogo real, sem microfone e sem recriar a tela (várias por sessão).
+        i.getStringExtra("sayx")?.let { text -> g.appScope.launch { g.dialog.handleText(text) } }
         // Depuração silenciosa: `--es openchat "Nome"` abre a conversa pela automação e registra o resultado.
         i.getStringExtra("openchat")?.let { name ->
             g.appScope.launch {
@@ -130,6 +132,45 @@ class MainActivity : ComponentActivity() {
                     "Check",
                     "footer ${it.shortId} ${it.className?.substringAfterLast('.')} ${if (it.clickable) "C" else "-"}${if (it.longClickable) "L" else "-"} " +
                         "desc='${it.desc?.take(40).orEmpty()}' txt[${it.text?.length ?: 0}] ${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}",
+                )
+            }
+        }
+        // Inspeção estrutural da conversa aberta (PHASE_07 item 8), SEM conteúdo: `--ez chatdump true`.
+        // Loga profundidade, id, classe, tamanho do texto, se o texto PARECE separador de data (só a marca) e,
+        // da descrição, só o rótulo de botões; nas demais, tamanho + marcas "voz"/"você".
+        if (i.getBooleanExtra("chatdump", false)) g.appScope.launch {
+            val L = br.com.assistentezap.diagnostics.Logger
+            // `--el wait <ms>`: tempo para voltar ao WhatsApp (com o app na frente a lista da conversa fica vazia).
+            kotlinx.coroutines.delay(i.getLongExtra("wait", 0L))
+            val r = g.a11y.snapshot() ?: return@launch L.i("Check", "chatdump: sem janela do WhatsApp")
+            val dateLike = Regex("""^(hoje|ontem|segunda|terca|quarta|quinta|sexta|sabado|domingo)( feira)?$|^\d{1,2}( de [a-z]+( de \d{4})?|/\d{1,2}/\d{2,4})$""")
+            fun depth(n: br.com.assistentezap.accessibility.UiNode): Int { var d = 0; var p = n.parent; while (p != null) { d++; p = p.parent }; return d }
+            r.walk().forEach {
+                val k = br.com.assistentezap.nlu.Normalizer.key(it.text.orEmpty())
+                val d = it.desc.orEmpty()
+                val descInfo = when {
+                    d.isEmpty() -> ""
+                    it.clickable && it.className?.endsWith("Button") == true && d.length <= 40 -> " desc='$d'"
+                    else -> " desc[${d.length}${if ("mensagem de voz" in d) ",voz" else ""}${if (d.startsWith("Você")) ",você" else ""}]"
+                }
+                L.i(
+                    "Check",
+                    "chatdump ${depth(it)} ${it.shortId} ${it.className?.substringAfterLast('.')} " +
+                        "${if (it.clickable) "C" else "-"}${if (it.longClickable) "L" else "-"}${if (it.scrollable) "S" else "-"} " +
+                        "txt[${it.text?.length ?: 0}]${if (k.isNotEmpty() && dateLike.matches(k)) " DATA" else ""}$descInfo " +
+                        "${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}",
+                )
+            }
+        }
+        // Leitor do histórico sem fala (adb): `--es readchat "Nome" [--ez today true]` → só contagens no log.
+        i.getStringExtra("readchat")?.let { name ->
+            g.appScope.launch {
+                kotlinx.coroutines.delay(i.getLongExtra("wait", 0L)) // tempo para voltar ao WhatsApp
+                val h = g.realGateway.readChat(name, i.getBooleanExtra("today", false))
+                br.com.assistentezap.diagnostics.Logger.i(
+                    "Check",
+                    "readchat → ${h.result.status} ${h.result.reason} itens=${h.entries.size} tipos=${h.entries.groupingBy { it.kind }.eachCount()} " +
+                        "meus=${h.entries.count { it.fromMe == true }} comTexto=${h.entries.count { !it.text.isNullOrBlank() }} duracoes=${h.entries.mapNotNull { it.voiceDurationSec }}",
                 )
             }
         }

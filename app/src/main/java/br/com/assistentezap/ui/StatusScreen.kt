@@ -1,5 +1,6 @@
 package br.com.assistentezap.ui
 
+import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.assistentezap.R
@@ -36,14 +38,54 @@ import kotlinx.coroutines.launch
 @Composable
 fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Unit, onShowChat: () -> Unit) {
     val context = LocalContext.current
-    var status by remember { mutableStateOf(graph.statusChecker.snapshot()) }
+    val checker = graph.statusChecker
+    var status by remember { mutableStateOf(checker.snapshot()) }
+    // Item aberto nas Configurações: ao voltar (depois de ter saído da tela), fala o estado dele e o próximo pendente.
+    var awaiting by remember { mutableStateOf<StatusKey?>(null) }
+    var leftScreen by remember { mutableStateOf(false) }
+    fun await(key: StatusKey) { awaiting = key; leftScreen = false }
+
+    val labels = StatusKey.entries.associateWith { stringResource(it.labelRes) }
+    val okText = stringResource(R.string.status_ok)
+    val pendingText = stringResource(R.string.status_pending)
+    val allOk = stringResource(R.string.diag_all_ok)
+    val nextPrefix = stringResource(R.string.diag_next_prefix)
+    val chooseAssistant = stringResource(R.string.assistant_choose)
+    val sideKeyHint = stringResource(if (checker.isSamsung) R.string.assistant_side_key_samsung else R.string.assistant_side_key_generic)
+    val blocked = stringResource(R.string.permission_blocked)
+
+    fun speakResult(key: StatusKey, snap: Map<StatusKey, Boolean>) {
+        val ok = snap[key] == true
+        val next = StatusKey.entries.firstOrNull { it != StatusKey.WHATSAPP && snap[it] != true }
+        val parts = mutableListOf("${labels.getValue(key)}: ${if (ok) okText else pendingText}.")
+        if (key == StatusKey.ASSISTANT && ok) parts += sideKeyHint
+        parts += if (next == null) allOk else "$nextPrefix ${labels.getValue(next)}."
+        graph.diagnosticSpeaker.speak(parts.joinToString(" "))
+    }
+
     LifecycleResumeEffect(Unit) {
-        status = graph.statusChecker.snapshot()
-        onPauseOrDispose { }
+        val snap = checker.snapshot()
+        status = snap
+        awaiting?.takeIf { leftScreen }?.let { speakResult(it, snap); awaiting = null }
+        onPauseOrDispose { leftScreen = true }
     }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { status = graph.statusChecker.snapshot() }
+    ) { result ->
+        val snap = checker.snapshot()
+        status = snap
+        val perm = result.keys.firstOrNull() ?: return@rememberLauncherForActivityResult
+        val key = StatusKey.entries.first { it.runtimePermission == perm }
+        val activity = context as? Activity
+        if (snap[key] != true && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)) {
+            // Negada de vez: o diálogo não aparece mais → abrir Info do app.
+            graph.diagnosticSpeaker.speak("$blocked ${labels.getValue(key)}.")
+            await(key)
+            context.startActivity(checker.appDetailsIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else {
+            speakResult(key, snap)
+        }
+    }
 
     val listener by graph.serviceStatus.listenerConnected.collectAsStateWithLifecycle()
     val a11y by graph.serviceStatus.a11yConnected.collectAsStateWithLifecycle()
@@ -52,13 +94,14 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
     fun configure(key: StatusKey) {
         val perm = key.runtimePermission
         if (perm != null) {
-            // Se o sistema já negou definitivamente, o diálogo não aparece: abrir Info do app.
             permissionLauncher.launch(arrayOf(perm))
             return
         }
-        graph.statusChecker.settingsIntent(key)?.let {
-            context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (key == StatusKey.ASSISTANT) graph.diagnosticSpeaker.speak(chooseAssistant)
+        val opened = checker.settingsIntents(key).any {
+            runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
         }
+        if (opened) await(key)
     }
 
     LazyColumn(
@@ -70,6 +113,7 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
             val ok = status[key] == true
             val label = stringResource(key.labelRes)
             val state = stringResource(if (ok) R.string.status_ok else R.string.status_pending)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$label: $state" },
                 verticalAlignment = Alignment.CenterVertically,
@@ -79,12 +123,21 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
                     Text(label)
                     Text(state)
                 }
-                if (!ok && key != StatusKey.WHATSAPP) {
+                if (!ok && key != StatusKey.WHATSAPP && key != StatusKey.ASSISTANT) {
                     Button(
                         onClick = { configure(key) },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(stringResource(R.string.action_configure)) }
                 }
+            }
+            if (key == StatusKey.ASSISTANT) {
+                // Sempre visível: a tecla lateral é configurada à parte e o sistema não informa o estado dela.
+                Button(
+                    onClick = { configure(key) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.action_configure_assistant)) }
+                Text("$chooseAssistant $sideKeyHint")
+            }
             }
         }
         item {
@@ -94,11 +147,9 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
         }
         item {
             val speakMissing = stringResource(R.string.diag_missing_prefix)
-            val allOk = stringResource(R.string.diag_all_ok)
-            val labels = StatusKey.entries.associateWith { stringResource(it.labelRes) }
             Button(
                 onClick = {
-                    val snap = graph.statusChecker.snapshot()
+                    val snap = checker.snapshot()
                     status = snap
                     val missing = snap.filterValues { !it }.keys.map { labels.getValue(it) }
                     graph.diagnosticSpeaker.speak(
@@ -148,7 +199,7 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
             Button(
                 onClick = onShowChat,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text("Conversar (demonstração)") }
+            ) { Text("Conversar (depuração)") }
         }
     }
 }

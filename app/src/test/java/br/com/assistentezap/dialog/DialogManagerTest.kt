@@ -126,6 +126,38 @@ class DialogManagerTest {
         assertEquals(DialogState.Idle, r.dm.state.value)
     }
 
+    // Teste real 2026-12-11: "Envie uma mensagem para X" / "Envio mensagem para X dizendo bom dia" liam o histórico em vez de enviar.
+    @Test fun sendTextWithoutBody_asksWhatToSay_thenConfirmsAndSends() {
+        val r = rig()
+        r.run("Envie uma mensagem para a Maria.")
+        assertEquals(Phrases.WHAT_TO_SAY, r.speech.said.last())
+        assertTrue(r.dm.state.value is DialogState.AwaitingBody)
+        r.run("Bom dia")
+        assertTrue(r.gw.sent.isEmpty())
+        r.run("Sim")
+        assertEquals(listOf("Maria" to "Bom dia"), r.gw.sent)
+    }
+
+    @Test fun sendTextWithBodyInTheSameSentence_confirmsBeforeSending() {
+        val r = rig()
+        r.run("Envio mensagem para Maria dizendo bom dia.")
+        assertTrue(r.gw.sent.isEmpty())
+        assertEquals("Enviar mensagem escrita para Maria: Bom dia?", r.speech.said.last())
+        r.run("Pode enviar")
+        assertEquals(listOf("Maria" to "Bom dia"), r.gw.sent)
+    }
+
+    // Teste real 2026-12-11: serviço de acessibilidade desligado → "Ainda não sei fazer isso" (enganoso).
+    @Test fun send_withAccessibilityOff_saysSoInsteadOfNotImplemented() {
+        val r = rig()
+        r.gw.result = OperationResult(OperationStatus.UNAVAILABLE, Evidence.E0, "a11y_off")
+        r.run("Responde para Maria que estou chegando.", "Sim")
+        assertEquals(Phrases.A11Y_OFF, r.speech.said.last())
+        r.gw.result = OperationResult(OperationStatus.UNAVAILABLE, Evidence.E0, "not_implemented")
+        r.run("Responde para Maria que estou chegando.", "Sim")
+        assertEquals(Phrases.NOT_AVAILABLE_YET, r.speech.said.last())
+    }
+
     @Test fun deny_asksNewBody_thenSendsAfterConfirm() {
         val r = rig()
         r.run("Responde para Maria que estou chegando.", "Não.", "Vou mais tarde", "Sim")
@@ -236,6 +268,17 @@ class DialogManagerTest {
         assertEquals(7, r.store.read.size)
     }
 
+    // Teste real 2026-12-11: "lê as outras" depois de "Quer ouvir as outras?" ia ao cache e dizia "Nada novo.".
+    @Test fun readTheOthersContinuesTheSameList() {
+        val many = (1..7).map { msg("m$it", "Maria", "texto $it") }
+        val r = rig(msgs = many)
+        r.run("Lê as mensagens")
+        assertEquals(Phrases.READ_MORE, r.speech.said.last())
+        r.run("Lê as outras")
+        assertEquals(7, r.store.read.size)
+        assertEquals("Maria enviou: texto 7.", r.speech.said.last())
+    }
+
     @Test fun nonTextMessagesAreAnnouncedByKind() {
         val r = rig(msgs = listOf(msg("a", "Maria", null, MessageKind.VOICE), msg("b", "João", null, MessageKind.IMAGE)))
         r.run("Lê as mensagens")
@@ -279,9 +322,10 @@ class DialogManagerTest {
     @Test fun audioFlow_confirmRecipient_thenRecording_thenVolumeSendsOrVoiceCancels() = runBlocking {
         val (dm, speech, g) = recRig()
         dm.handleText("Manda um áudio pra Maria")
-        assertEquals("Gravar um áudio para Maria? Fale após a vibração. Volume baixo envia, volume alto cancela.", speech.said.last())
+        assertEquals("Gravar um áudio para Maria? Diga sim.", speech.said.last())
         assertTrue("não grava antes de confirmar", g.first.calls.isEmpty())
         dm.handleText("Sim")
+        assertEquals(Phrases.RECORD_HOWTO, speech.said.last()) // instruções ANTES do bipe, nunca durante a gravação
         assertEquals(listOf("start:Maria"), g.first.calls); assertEquals(1, g.second[0]); assertTrue(dm.state.value is DialogState.Recording)
         val said = speech.said.size
         dm.finishRecording(send = true)
@@ -292,6 +336,20 @@ class DialogManagerTest {
         dm.handleText("Manda um áudio pra Maria"); dm.handleText("Sim")
         dm.handleText("Cancela")
         assertEquals("finish:false", g.first.calls.last()); assertEquals(Phrases.AUDIO_DISCARDED, speech.said.last())
+    }
+
+    /** Teste real 2026-12-11: respostas naturais a "Gravar um áudio para X?" repetiam a pergunta em laço. */
+    @Test fun audioFlow_naturalAnswersStartTheRecording() = runBlocking {
+        for (answer in listOf("Grava", "Pode gravar", "Sim, quero", "Pode começar", "Sim, manda o áudio", "Sim, grava o áudio para a Maria")) {
+            val (dm, _, g) = recRig()
+            dm.handleText("Manda um áudio pra Maria"); dm.handleText(answer)
+            assertEquals(answer, listOf("start:Maria"), g.first.calls)
+            assertTrue(answer, dm.state.value is DialogState.Recording)
+        }
+        val (dm, speech, g) = recRig()
+        dm.handleText("Manda um áudio pra Maria"); dm.handleText("Manda um áudio pro João")
+        assertTrue("outro contato é pedido novo, não confirmação", g.first.calls.isEmpty())
+        assertTrue(speech.said.last().startsWith("Gravar um áudio para João?"))
     }
 
     @Test fun audioFlow_declineNeverStarts_andUnconfirmedSendIsHonest() = runBlocking {
@@ -332,8 +390,21 @@ class DialogManagerTest {
         dm.runSession()
         assertEquals(Phrases.HEALTH_A11Y, speech.said.first())
         assertEquals(listOf("Maria"), gw.opened)
-        assertEquals("Abri a conversa com Maria.", speech.said.last())
+        val i = speech.said.indexOf("Abri a conversa com Maria.")
+        assertTrue(i > 0)
+        assertEquals("PHASE_07 item 4: depois de abrir, continua ouvindo", "Estou ouvindo.", speech.said.getOrNull(i + 1))
         assertEquals(1, speech.said.count { it == Phrases.HEALTH_A11Y })
+    }
+
+    @Test fun openChatFailureNeverTalksAboutAudio() = runBlocking {
+        val gw = object : WhatsAppGateway {
+            override suspend fun openChat(contactName: String) = OperationResult(OperationStatus.FAILED, Evidence.E0, "whatsapp_ui")
+        }
+        val lex = object : LexiconProvider { override fun entries() = listOf(LexiconEntry(1, "Maria")) }
+        val m = ContactMatcher(lex); val speech = FakeSpeech()
+        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, FakeStore(emptyList()), gw, FakeAliases(), FakeSettings(), clock = { now })
+        dm.handleText("Abre a conversa da Maria")
+        assertEquals("Não consegui abrir a conversa.", speech.said.last())
     }
 
     @Test fun regression_audioRequestWithoutRecipientStaysAudio_neverBecomesText() = runBlocking {
@@ -358,5 +429,245 @@ class DialogManagerTest {
         val r = rig()
         r.run("Lê as mensagens da", "Maria")
         assertTrue(r.speech.said.any { it.startsWith("Maria enviou") })
+    }
+
+    // ---------- PHASE_07 item 6: destinatário seguro (caso real: "Natã" executado para "Nonato Paraíba") ----------
+
+    private val natanContacts = listOf(LexiconEntry(1, "Nonato Paraíba"), LexiconEntry(2, "Natanael Ramos"))
+
+    @Test fun safeRecipient_similarNameIsConfirmedBeforeAnyAction() {
+        val r = rig(natanContacts, listOf(msg("n1", "Nonato Paraíba", "Bom dia")))
+        r.run("Lê as mensagens do Nota")
+        assertEquals("Você quis dizer Nonato Paraíba?", r.speech.said.last())
+        assertTrue(r.dm.state.value is DialogState.AwaitingContactConfirm)
+        assertTrue("nada é lido antes do sim", r.store.read.isEmpty())
+        r.run("Sim")
+        assertEquals("Nonato Paraíba enviou: Bom dia.", r.speech.said.last())
+    }
+
+    @Test fun safeRecipient_denyAsksTheNameAgainAndKeepsTheRequest() {
+        val r = rig(natanContacts, listOf(msg("n1", "Natanael Ramos", "Oi")))
+        r.run("Lê as mensagens do Nota", "Não é ele")
+        assertEquals(Phrases.SAY_NAME_AGAIN, r.speech.said.last())
+        assertTrue(r.store.read.isEmpty())
+        r.run("Natanael")
+        assertEquals("Natanael Ramos enviou: Oi.", r.speech.said.last())
+    }
+
+    @Test fun safeRecipient_replyToSimilarNameNeedsBothConfirmations() {
+        val r = rig(natanContacts, emptyList())
+        r.run("Responde pro Nota que já vou")
+        assertEquals("Você quis dizer Nonato Paraíba?", r.speech.said.last())
+        r.run("É ele")
+        assertEquals("Enviar mensagem escrita para Nonato Paraíba: Já vou?", r.speech.said.last())
+        assertTrue("nada enviado antes da 2ª confirmação", r.gw.sent.isEmpty())
+        r.run("Sim")
+        assertEquals(listOf("Nonato Paraíba" to "Já vou"), r.gw.sent)
+    }
+
+    @Test fun safeRecipient_newRequestAbandonsThePendingNameQuestion() {
+        val r = rig(natanContacts, emptyList())
+        r.run("Responde pro Nota que já vou", "Tem mensagem nova?", "Sim")
+        assertTrue(r.gw.sent.isEmpty())
+        assertTrue(r.dm.state.value !is DialogState.AwaitingConfirmation)
+    }
+
+    @Test fun safeRecipient_unknownNameSaysNotFound_neverUsesTheSelectedChat() {
+        val r = rig()
+        r.run("Lê as mensagens da Maria")
+        r.run("Responde pro Natan que já vou")
+        assertEquals("Não achei Natan nos seus contatos.", r.speech.said.last())
+        assertEquals(DialogState.Idle, r.dm.state.value)
+        r.run("Toca o último áudio do Natan")
+        assertEquals("Não achei Natan nos seus contatos.", r.speech.said.last())
+        r.run("Sim")
+        assertTrue(r.gw.sent.isEmpty())
+    }
+
+    /** Teste real 2026-12-11: a resposta "Não, Natan" à pergunta virava "Não entendi" 5×. */
+    @Test fun safeRecipient_answerWithAnotherNameRedoesTheSameRequest() {
+        val r = rig(natanContacts, listOf(msg("n2", "Natanael Ramos", "Oi")))
+        r.run("Lê as mensagens do Nota", "Não, Natanael")
+        assertEquals("Natanael Ramos enviou: Oi.", r.speech.said.last())
+
+        val r2 = rig(natanContacts, listOf(msg("n2", "Natanael Ramos", "Oi")))
+        r2.run("Lê as mensagens do Nota", "Natanael")
+        assertEquals("só o nome também corrige", "Natanael Ramos enviou: Oi.", r2.speech.said.last())
+
+        val r3 = rig(natanContacts, emptyList())
+        r3.run("Responde pro Nota que já vou", "Não, eu quis dizer Natan")
+        assertEquals("Não achei Natan nos seus contatos.", r3.speech.said.last())
+        assertEquals(DialogState.Idle, r3.dm.state.value)
+
+        val r4 = rig(natanContacts, emptyList())
+        r4.run("Responde pro Nota que já vou", "Não, é o Nota")
+        assertEquals("o contato recusado não volta", "Não achei Nota nos seus contatos.", r4.speech.said.last())
+        r4.run("Sim")
+        assertTrue(r4.gw.sent.isEmpty())
+    }
+
+    // ---------- PHASE_07: nomes recém-anunciados têm preferência (teste real 2026-12-11, nomes reais) ----------
+
+    /** -1000 = remetente fora da agenda, vindo do RecentSenderLexicon. */
+    private val ctfContacts = listOf(LexiconEntry(1, "Camila CTF Brito"), LexiconEntry(2, "Nonato Paraiba"), LexiconEntry(3, "Natan CTF"), LexiconEntry(-1000, "Camila CTF Novo"))
+    private val ctfMsgs = listOf(msg("a", "Natan CTF", "Bora"), msg("b", "Camila CTF Novo", "Deu certo?"))
+
+    @Test fun announced_senderOutsideContactsIsPreferredAndStillConfirmed() {
+        val r = rig(ctfContacts, ctfMsgs)
+        r.run("Tem mensagem nova?", "Lê as mensagens de Camilla Set Novo")
+        assertEquals("Você quis dizer Camila CTF Novo?", r.speech.said.last())
+        r.run("Sim")
+        assertEquals("Camila CTF Novo enviou: Deu certo?", r.speech.said.last())
+    }
+
+    @Test fun announced_transcribedNameGoesToTheAnnouncedContact_andARejectedOneIsNotOfferedAgain() {
+        val r = rig(ctfContacts, ctfMsgs)
+        r.run("Tem mensagem nova?", "Lê as mensagens do Nataã")
+        assertEquals("Você quis dizer Natan CTF?", r.speech.said.last())
+        r.run("Não, Nataã")
+        assertEquals("Não achei Nataã nos seus contatos.", r.speech.said.last())
+    }
+
+    /** PHASE_08 4e: "Natã" soa igual a "Natan" → primeiro nome, sem pergunta; nunca mais Nonato Paraíba. */
+    @Test fun nasalName_natA_isNatan() {
+        val r = rig(ctfContacts, ctfMsgs)
+        r.run("Lê as mensagens do Natã")
+        assertEquals("Natan CTF enviou: Bora.", r.speech.said.last())
+    }
+
+    @Test fun announced_neverOverridesACertainContact() {
+        val r = rig(listOf(LexiconEntry(1, "Maria"), LexiconEntry(-1000, "Mariana Souza")), listOf(msg("m", "Mariana Souza", "Oi")))
+        r.run("Tem mensagem nova?", "Lê as mensagens da Maria")
+        assertEquals("Nenhuma mensagem de Maria.", r.speech.said.last())
+    }
+
+    @Test fun announced_aliasNeedsASavedContact() {
+        val r = rig(listOf(LexiconEntry(1, "Maria"), LexiconEntry(-1000, "Paula Lima")), emptyList())
+        r.run("Paulinha é Paula Lima")
+        assertEquals(Phrases.ALIAS_NEEDS_CONTACT, r.speech.said.last())
+        assertTrue(r.aliases.saved.isEmpty())
+    }
+
+    // ---------- PHASE_07 item 5: mensagens que chegaram durante uma operação ----------
+
+    private fun queueRig(queued: List<IncomingMessage>, reason: br.com.assistentezap.core.BusyReason): Rig {
+        val lex = object : LexiconProvider { override fun entries() = listOf(LexiconEntry(1, "Maria"), LexiconEntry(2, "João")) }
+        val m = ContactMatcher(lex)
+        val speech = FakeSpeech(); val store = FakeStore(queued); val gw = FakeGateway(); val al = FakeAliases(); val st = FakeSettings()
+        var q: br.com.assistentezap.core.QueuedNotices? = br.com.assistentezap.core.QueuedNotices(reason, queued)
+        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, store, gw, al, st, clock = { now },
+            takeQueued = { q.also { q = null } })
+        return Rig(speech, store, gw, al, st, dm)
+    }
+
+    @Test fun queued_singleSummaryBecomesTheCurrentList() = runBlocking {
+        val r = queueRig(demo, br.com.assistentezap.core.BusyReason.AUDIO)
+        assertTrue(r.dm.deliverQueued())
+        assertEquals("Enquanto você ouvia o áudio, chegaram três mensagens: duas de Maria e uma de João. Quer ouvir ou responder?", r.speech.said.last())
+        assertFalse("um resumo só", r.dm.deliverQueued())
+        r.dm.handleText("A segunda")
+        assertEquals("João enviou: Estou chegando.", r.speech.said.last())
+    }
+
+    @Test fun queued_yesReadsThem_andReplyGoesToTheSender() = runBlocking {
+        val one = listOf(msg("9", "Maria", "Já cheguei"))
+        val r = queueRig(one, br.com.assistentezap.core.BusyReason.RECORDING)
+        r.dm.deliverQueued()
+        assertEquals("Enquanto você gravava o áudio, chegou uma mensagem de Maria. Quer ouvir ou responder?", r.speech.said.last())
+        r.dm.handleText("Sim")
+        assertEquals("Maria enviou: Já cheguei.", r.speech.said.last())
+        val r2 = queueRig(one, br.com.assistentezap.core.BusyReason.CONVERSATION)
+        r2.dm.deliverQueued(); r2.dm.handleText("Responder")
+        assertEquals(Phrases.WHAT_TO_SAY, r2.speech.said.last())
+    }
+
+    @Test fun queued_outsideTheSessionAStaleConfirmationIsDropped_neverSent() = runBlocking {
+        val r = queueRig(listOf(msg("9", "Maria", "Oi")), br.com.assistentezap.core.BusyReason.AUDIO)
+        r.dm.handleText("Responde pra João que já vou")
+        assertTrue(r.dm.state.value is DialogState.AwaitingConfirmation)
+        r.dm.deliverQueued()
+        r.dm.handleText("Sim")
+        assertTrue("o 'sim' respondeu ao resumo, não à confirmação antiga", r.gw.sent.isEmpty())
+        assertEquals("Maria enviou: Oi.", r.speech.said.last())
+    }
+
+    @Test fun safeRecipient_uniqueFirstNameNeedsNoExtraQuestion() {
+        val r = rig(listOf(LexiconEntry(1, "Maria Silva")), listOf(msg("m1", "Maria Silva", "Oi")))
+        r.run("Lê as mensagens da Maria")
+        assertEquals(listOf("Maria Silva enviou: Oi."), r.speech.said)
+    }
+
+    @Test fun listContactsByName_speaksTheMatchesWithoutActing() {
+        val r = rig(listOf(LexiconEntry(1, "Camila CTF Brito"), LexiconEntry(2, "Camila Souza"), LexiconEntry(3, "João")))
+        r.run("Quais contatos têm o nome Camila?", "Tem algum contato chamado Pedro?")
+        assertEquals("Dois contatos: Camila CTF Brito e Camila Souza.", r.speech.said[0])
+        assertEquals("Não achei contatos com o nome Pedro.", r.speech.said[1])
+        assertEquals(DialogState.Idle, r.dm.state.value)
+        assertTrue(r.gw.sent.isEmpty())
+    }
+
+    // ---------- PHASE_07 item 8: histórico da conversa ----------
+
+    private class HistoryGateway(var history: br.com.assistentezap.core.ChatHistory) : WhatsAppGateway {
+        override val supportsAudio = true
+        override val supportsHistory = true
+        val reads = ArrayList<Pair<String, Boolean>>()
+        val plays = ArrayList<Pair<String?, Int?>>()
+        override suspend fun readChat(contactName: String, todayOnly: Boolean): br.com.assistentezap.core.ChatHistory { reads += contactName to todayOnly; return history }
+        override suspend fun playVoice(contactName: String?, ordinal: Int?): OperationResult { plays += contactName to ordinal; return OperationResult(OperationStatus.SUCCESS, Evidence.E2) }
+    }
+
+    private fun text(t: String, me: Boolean? = false) = br.com.assistentezap.core.ChatEntry(MessageKind.TEXT, t, null, me)
+    private fun voice(s: Int) = br.com.assistentezap.core.ChatEntry(MessageKind.VOICE, null, s, false)
+    private fun ok(vararg e: br.com.assistentezap.core.ChatEntry) = br.com.assistentezap.core.ChatHistory(OperationResult(OperationStatus.SUCCESS, Evidence.E2), e.toList())
+
+    private fun historyRig(h: br.com.assistentezap.core.ChatHistory, msgs: List<IncomingMessage> = emptyList()): Triple<DialogManager, FakeSpeech, HistoryGateway> {
+        val lex = object : LexiconProvider { override fun entries() = listOf(LexiconEntry(1, "Maria"), LexiconEntry(2, "João")) }
+        val m = ContactMatcher(lex); val speech = FakeSpeech(); val gw = HistoryGateway(h)
+        return Triple(DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, FakeStore(msgs), gw, FakeAliases(), FakeSettings(), clock = { now }), speech, gw)
+    }
+
+    @Test fun history_lastMessagesComeFromTheChatWhenNothingWasNotified() = runBlocking {
+        val (dm, speech, gw) = historyRig(ok(text("Antiga"), text("Oi"), text("Tudo bem?", me = true), voice(12), text("Chego às 5"), text("Até")))
+        dm.handleText("Abrir as últimas mensagens de Maria")
+        assertEquals(listOf("Maria" to false), gw.reads)
+        assertEquals(
+            listOf("Maria enviou: Oi.", "Você enviou: Tudo bem?", "Maria enviou um áudio de 12 segundos.", "Maria enviou: Chego às 5.", "Maria enviou: Até."),
+            speech.said,
+        )
+        assertEquals(DialogState.Idle, dm.state.value)
+    }
+
+    // Teste real 2026-12-11: 8 itens de hoje, o 5º um áudio — parava nele e perguntava "Quer ouvir as outras?".
+    @Test fun history_todayReadsEverythingWithoutPausing_evenWithNotifiedMessages() = runBlocking {
+        val (dm, speech, gw) = historyRig(ok(*Array(4) { text("m$it") }, voice(10), *Array(3) { text("n$it") }), msgs = listOf(msg("n1", "Maria", "Só a notificada")))
+        dm.handleText("Leia as mensagens de hj de Maria")
+        assertEquals(listOf("Maria" to true), gw.reads)
+        assertEquals(8, speech.said.size)
+        assertEquals("Maria enviou um áudio de 10 segundos.", speech.said[4])
+        assertEquals("Maria enviou: n2.", speech.said.last())
+        assertEquals(DialogState.Idle, dm.state.value)
+    }
+
+    @Test fun history_playTheSecondAudioOfWhatWasRead() = runBlocking {
+        // áudios contados do fim da conversa: 5 s = -1, 20 s = -2, 10 s = -3
+        val (dm, speech, gw) = historyRig(ok(text("Oi"), voice(10), text("Ouve"), voice(20), voice(5)))
+        dm.handleText("Lê as últimas mensagens da Maria")
+        dm.handleText("Toca o segundo")
+        assertEquals("Maria" to -2, gw.plays.last())
+        dm.handleText("Toca esse")
+        assertEquals("Maria" to -1, gw.plays.last())
+        dm.handleText("Toca o quarto")
+        assertEquals(Phrases.audioFailure("no_option"), speech.said.last())
+        assertEquals(2, gw.plays.size)
+    }
+
+    @Test fun history_failuresAndEmptyTodaySayWhatHappened() = runBlocking {
+        val (dm, speech, gw) = historyRig(br.com.assistentezap.core.ChatHistory(OperationResult(OperationStatus.FAILED, Evidence.E0, "locked")))
+        dm.handleText("Lê as mensagens de hoje da Maria")
+        assertEquals("Desbloqueie o celular para eu continuar.", speech.said.last())
+        gw.history = ok()
+        dm.handleText("Lê as mensagens de hoje da Maria")
+        assertEquals("Nenhuma mensagem de hoje na conversa com Maria.", speech.said.last())
     }
 }

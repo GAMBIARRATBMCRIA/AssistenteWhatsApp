@@ -16,12 +16,13 @@ data class Utterance(
 enum class IntentType {
     CHECK_NEW, READ_MESSAGES, READ_FROM_CONTACT, SELECT_ITEM, REPLY_TEXT,
     PLAY_AUDIO, STOP_AUDIO, SEND_AUDIO, FINISH_AUDIO, CALL_INFO,
-    ASSIGN_ALIAS, SET_PREFERENCE, OPEN_CHAT,
+    ASSIGN_ALIAS, SET_PREFERENCE, OPEN_CHAT, LIST_CONTACTS,
     CONFIRM, DENY, CANCEL, REPEAT, BACK, STOP, HELP,
     UNKNOWN,
 }
 
-enum class MessageScope { RECENT, ALL_UNREAD, LAST }
+/** TODAY = "de hoje" (PHASE_07 item 8: lê o histórico da conversa desde o separador "Hoje"). */
+enum class MessageScope { RECENT, ALL_UNREAD, LAST, TODAY }
 
 data class ContactCandidate(val contactId: Long, val score: Float) {
     companion object {
@@ -70,6 +71,25 @@ data class IncomingMessage(
     val notifKey: String?,
     val replyAvailable: Boolean,
 )
+
+/**
+ * Item lido da conversa aberta no WhatsApp (PHASE_07 item 8), em ordem cronológica. [fromMe] null = não se sabe
+ * (estrutura ainda não inspecionada). O texto nunca vai para o log.
+ */
+data class ChatEntry(
+    val kind: MessageKind,
+    val text: String?,
+    val voiceDurationSec: Int?,
+    val fromMe: Boolean?,
+)
+
+data class ChatHistory(val result: OperationResult, val entries: List<ChatEntry> = emptyList())
+
+/** Operação em curso que adia o anúncio de mensagens novas (PHASE_07 item 5). Ligações nunca são adiadas. */
+enum class BusyReason { AUDIO, RECORDING, CONVERSATION }
+
+/** Mensagens que chegaram durante uma operação; entregues num resumo único quando ela termina. */
+data class QueuedNotices(val reason: BusyReason, val messages: List<IncomingMessage>)
 
 enum class CallState { RINGING, ENDED }
 

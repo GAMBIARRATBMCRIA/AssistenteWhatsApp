@@ -195,3 +195,29 @@ IDLE	Bom dia	UNKNOWN	-	-	-
 IDLE	Que horas são?	UNKNOWN	-	-	-
 IDLE	Toca uma música	UNKNOWN	-	-	-
 IDLE	Liga pra Maria	UNKNOWN	-	-	-
+# PHASE_07 (2026-12-11): saídas reais do ASR na tela "Conversar" + respostas a "Você quis dizer X?"
+IDLE	Verifique minha mensagem.	CHECK_NEW	-	-	-
+IDLE	Tem mensagem na coodificação	CHECK_NEW	-	-	-
+IDLE	Quero ouvir todos os áudios de hoje de Berlã.	PLAY_AUDIO	-	-	-
+IDLE	Reproduz o último áudio de Bernã.	PLAY_AUDIO	-	-1	-
+IDLE	Procure pelo contato Bernan	OPEN_CHAT	-	-	-
+CONF	É ele	CONFIRM	-	-	-
+CONF	É isso	CONFIRM	-	-	-
+CONF	Ela mesma	CONFIRM	-	-	-
+CONF	Não é ele	DENY	-	-	-
+CONF	Não é essa	DENY	-	-	-
+IDLE	Abrir as últimas mensagens de Pedro.	READ_FROM_CONTACT	4	-	-
+IDLE	Leia as mensagens de hj de Carlos.	READ_FROM_CONTACT	5	-	-
+IDLE	Lê as mensagens de hoje do João.	READ_FROM_CONTACT	2	-	-
+IDLE	Toca o segundo.	PLAY_AUDIO	-	2	-
+IDLE	Toca a última.	PLAY_AUDIO	-	-1	-
+IDLE	Quais os contatos com o nome Carlos?	LIST_CONTACTS	-	-	-
+IDLE	Tem algum contato chamado Ana?	LIST_CONTACTS	-	-	-
+IDLE	Toca o áudio do Pedrã.	PLAY_AUDIO	-	-	-
+IDLE	Envie uma mensagem para a Maria.	REPLY_TEXT	1	-	-
+IDLE	Eu quero enviar uma mensagem de texto para o João.	REPLY_TEXT	2	-	-
+IDLE	Envio mensagem para Maria dizendo bom dia.	REPLY_TEXT	1	-	Bom dia
+IDLE	Escreva uma mensagem para o Pedro.	REPLY_TEXT	4	-	-
+IDLE	Mande uma mensagem para a Ana dizendo que cheguei.	REPLY_TEXT	3	-	Cheguei
+IDLE	Manda uma mensagem para mim dizendo oi.	REPLY_TEXT	-100	-	Oi
+IDLE	Envie uma mensagem para você.	REPLY_TEXT	-100	-	-

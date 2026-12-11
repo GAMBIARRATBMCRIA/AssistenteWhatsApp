@@ -18,10 +18,17 @@ object UniversalCommands {
             "confirmado", "isso", "isso mesmo", "ok", "certo", "beleza", "positivo", "claro", "com certeza", "manda ver",
             "pode ser", "sim pode", "sim pode enviar", "sim manda", "sim envia", "exato", "correto", "aham", "uhum",
             "esta bom", "tudo bem", "sim por favor", "pode enviar sim", "isso ai", "bora",
+            "e isso", "e ele", "e ela", "e esse", "e essa", "ele mesmo", "ela mesma", "esse mesmo", "essa mesma", "sim e ele", "sim e ela",
+            // respostas a "Gravar um áudio para X?" / "Quer ouvir as outras?" (teste real 2026-12-11)
+            "grava", "gravar", "pode gravar", "sim grava", "sim gravar", "sim pode gravar", "grava sim",
+            "comeca", "comecar", "pode comecar", "sim comeca", "sim pode comecar",
+            "quero", "sim quero", "quero sim", "quero gravar", "sim quero gravar",
         ),
         IntentType.DENY to listOf(
             "nao", "nao quero", "negativo", "nao precisa", "de jeito nenhum", "nem pensar", "nao manda", "nao envia",
             "errado", "nao e isso", "nao nao", "nada disso", "nao pode", "nao obrigado",
+            "nao e ele", "nao e ela", "nao e esse", "nao e essa", "pessoa errada", "contato errado",
+            "depois", "mais tarde", "deixa para depois", "agora nao", // resposta a "Quer ouvir ou responder?" (PHASE_07 item 5)
         ),
         IntentType.CANCEL to listOf(
             "cancela", "cancelar", "cancele", "cancela isso", "cancela tudo", "desiste", "desistir", "esquece",

@@ -46,6 +46,7 @@ class A11yBridge : A11yGateway {
     )
 
     override fun scrollBackward(node: UiNode) = act(node, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+    override fun scrollForward(node: UiNode) = act(node, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
 
     override fun back() = service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) == true
 
@@ -55,6 +56,9 @@ class A11yBridge : A11yGateway {
         // Serviço de acessibilidade vinculado pelo sistema: isento da restrição de abrir activity em segundo plano.
         return runCatching { s.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     }
+
+    override fun screenBounds(): Bounds? =
+        service?.resources?.displayMetrics?.let { Bounds(0, 0, it.widthPixels, it.heightPixels) }
 
     override suspend fun holdAndSwipe(node: UiNode, holdMs: Long, dy: Int, swipeMs: Long, dx: Int): Boolean {
         val s = service ?: return false

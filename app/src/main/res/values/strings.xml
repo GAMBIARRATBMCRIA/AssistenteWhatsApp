@@ -29,6 +29,13 @@
     <string name="item_accessibility">Serviço de acessibilidade</string>
     <string name="item_battery">Sem restrição de bateria</string>
     <string name="item_whatsapp">WhatsApp instalado</string>
+    <string name="item_assistant">Assistente padrão (botão lateral)</string>
+    <string name="action_configure_assistant">Configurar botão lateral / assistente</string>
+    <string name="assistant_choose">Escolha Assistente Zap como app de assistente digital.</string>
+    <string name="assistant_side_key_samsung">Para chamar pelo botão lateral: Configurações, Recursos avançados, Tecla lateral; em Pressionar e segurar, escolha o assistente digital.</string>
+    <string name="assistant_side_key_generic">Para chamar: segure o botão lateral ou o botão de início, conforme o aparelho.</string>
+    <string name="permission_blocked">Permissão bloqueada. Abri as informações do app: em Permissões, libere</string>
+    <string name="diag_next_prefix">Próximo:</string>
     <string name="service_connected">Conectado</string>
     <string name="service_disconnected">Desconectado</string>
     <string name="runtime_listener">Leitor de notificações em execução</string>

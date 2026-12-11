@@ -46,8 +46,11 @@ Regra de dependência: `nlu` não importa Android. `dialog` só conhece interfac
 
 ## Contratos centrais (definição completa em ARCHITECTURE.md §6)
 - `Utterance(text, mode: COMMAND|DICTATION, confidence?, durationMs)` — saída do ASR.
-- `Interpretation(intent, entities, confidence, alternatives)` — saída do NLU.
+- `Interpretation(intent, entities, confidence, alternatives)` — saída do NLU. `entities.contact` sem candidatos = nome falado mas desconhecido (nunca usar a conversa selecionada no lugar).
+- Destinatário: candidato único com score < 0.9 → `AwaitingContactConfirm` ("Você quis dizer X?") antes de qualquer ação.
+- `QueuedNotices(BusyReason, messages)`: mensagens que chegam durante áudio/gravação/conversa viram um resumo único depois (PHASE_07 item 5).
 - `IncomingMessage(id, chatKey, senderName, isGroup, kind, text?, postedAt, notifKey)`.
+- `ChatHistory(result, entries: ChatEntry(kind, text?, voiceDurationSec?, fromMe?))`: o que está na conversa aberta (`WhatsAppGateway.readChat`, PHASE_07 item 8); `MessageScope.TODAY` = "de hoje".
 - `WhatsAppGateway`: `readQueue()`, `openChat()`, `reply()`, `playAudio()`, `stopAudio()`, `startRecording()`, `finishRecording(send)`, `cancelRecording()` → `OperationResult(status, evidence, reason?)`.
 - `Event` (Flow): `MessageArrived`, `CallRinging`, `NotificationRemoved`, `AudioPlaybackChanged`, `A11yScreenChanged`.
 

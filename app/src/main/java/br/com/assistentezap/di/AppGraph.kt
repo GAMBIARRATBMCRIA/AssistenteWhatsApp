@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterIsInstance
 import br.com.assistentezap.notifications.Announcer
 import br.com.assistentezap.notifications.CallTracker
 import br.com.assistentezap.notifications.MessageIngestor
@@ -87,7 +88,19 @@ class AppGraph(private val appContext: Context) {
     }
 
     val personalization: PersonalizationRepository by lazy { PersonalizationRepository(appContext, database) }
-    val lexicon by lazy { CompositeLexicon(personalization, DemoLexicon()) }
+    private val demoLexicon = DemoLexicon()
+    /** Contatos fictícios só no modo demonstração: no modo real "Ana" nunca pode virar um contato inexistente. */
+    /** Remetentes das notificações que não estão na agenda (PHASE_07): o assistente os anuncia, então precisam ser resolvíveis. */
+    val recentSenders by lazy {
+        br.com.assistentezap.personalization.RecentSenderLexicon(personalization) {
+            database.messageCache().recentSenders(System.currentTimeMillis())
+        }
+    }
+    val lexicon by lazy {
+        CompositeLexicon(personalization, recentSenders, object : br.com.assistentezap.nlu.LexiconProvider {
+            override fun entries() = if (demoMode) demoLexicon.entries() else emptyList()
+        })
+    }
     val contactMatcher by lazy { ContactMatcher(lexicon) }
     val demoMessages = DemoMessageStore()
 
@@ -102,7 +115,25 @@ class AppGraph(private val appContext: Context) {
     }
     val messageStore by lazy { SwitchingMessageStore(demoMessages, realMessages) { demoMode } }
     val ingestor by lazy { MessageIngestor(realMessages, eventBus, callTracker, appScope) }
-    val announcer by lazy { Announcer(eventBus, { speech }, { proactive }, { demoMode }, appScope) { playbackMonitor.awaitNotificationSound() } }
+    /** PHASE_07 item 5: mensagens que chegam durante áudio/gravação/conversa esperam e viram um resumo único. */
+    val notificationQueue = br.com.assistentezap.notifications.NotificationQueue()
+    val announcer by lazy {
+        Announcer(
+            eventBus, { speech }, { proactive }, { demoMode }, appScope,
+            awaitNotificationSound = { playbackMonitor.awaitNotificationSound() },
+            busy = { busyReason() },
+            queue = notificationQueue,
+            deliver = { if (dialog.deliverQueued()) dialog.runSession() },
+            preloadVoice = { (speech as? SpeechQueue)?.preload() },
+        )
+    }
+
+    private fun busyReason(): br.com.assistentezap.core.BusyReason? = when {
+        recordingOps.recording || dialog.isRecording -> br.com.assistentezap.core.BusyReason.RECORDING
+        audioOps.playing -> br.com.assistentezap.core.BusyReason.AUDIO
+        dialog.isSessionActive -> br.com.assistentezap.core.BusyReason.CONVERSATION
+        else -> null
+    }
 
     /** Chamado pelo listener ao conectar: carrega ajustes em cache e liga o anunciador. */
     private var pipelineStarted = false
@@ -113,6 +144,9 @@ class AppGraph(private val appContext: Context) {
         settings.demoMode.onEach { demoMode = it }.launchIn(appScope)
         settings.proactiveAnnounce.onEach { proactive = it }.launchIn(appScope)
         settings.retentionHours.onEach { retentionHours = it }.launchIn(appScope)
+        appScope.launch { runCatching { recentSenders.refresh() } }
+        eventBus.events.filterIsInstance<br.com.assistentezap.core.Event.MessageArrived>()
+            .onEach { runCatching { recentSenders.refresh() } }.launchIn(appScope)
         announcer.start()
     }
     // ---- Fase 04: automação por acessibilidade ----
@@ -156,7 +190,8 @@ class AppGraph(private val appContext: Context) {
     val realGateway by lazy {
         br.com.assistentezap.whatsapp.A11yWhatsAppGateway(
             chatOpener, audioOps, realMessages, remoteInputReplier, textOps, recordingOps, appScope,
-            onRecordingAborted = { appScope.launch { dialog.onRecordingAborted() } },
+            onRecordingAborted = { appScope.launch { dialog.onRecordingAborted(); dialog.runSession() } },
+            chatReader = br.com.assistentezap.whatsapp.ChatReader(a11y),
         )
     }
 
@@ -167,9 +202,16 @@ class AppGraph(private val appContext: Context) {
         br.com.assistentezap.accessibility.KeyEventHub(
             volumeDownIsStop = { audioOps.playing },
             isRecording = { recordingOps.recording },
-            onRecordSend = { appScope.launch { dialog.finishRecording(send = true) } },
-            onRecordCancel = { appScope.launch { dialog.finishRecording(send = false) } },
-            onStop = { appScope.launch { val r = audioOps.stop(); br.com.assistentezap.diagnostics.Logger.i("Keys", "volume ↓ parou o áudio → ${r.status} ${r.evidence}") } },
+            // PHASE_07 item 4: terminada a tarefa que tirou o microfone (gravação, áudio parado), volta a ouvir sozinho.
+            onRecordSend = { appScope.launch { dialog.finishRecording(send = true); dialog.runSession() } },
+            onRecordCancel = { appScope.launch { dialog.finishRecording(send = false); dialog.runSession() } },
+            onStop = {
+                appScope.launch {
+                    val r = audioOps.stop()
+                    br.com.assistentezap.diagnostics.Logger.i("Keys", "volume ↓ parou o áudio → ${r.status} ${r.evidence}")
+                    if (dialog.resumeAfterAudio) { dialog.resumeAfterAudio = false; dialog.runSession() }
+                }
+            },
             onActivate = {
                 a11y.startActivity(
                     android.content.Intent(appContext, br.com.assistentezap.ui.MainActivity::class.java)
@@ -185,7 +227,8 @@ class AppGraph(private val appContext: Context) {
             messageStore, gateway, personalization, SettingsDialogSettings(settings),
             callInfo = { callTracker.current() },
             isAudioPlaying = { audioOps.playing },
-            signal = { haptics.pulse() },
+            signal = { haptics.startSignal() },
+            takeQueued = { notificationQueue.takeAll() },
             healthIssues = {
                 // Conexão real do serviço (logo após abrir o app ela pode levar ~1 s): evita aviso falso.
                 if (!a11y.isConnected()) kotlinx.coroutines.withTimeoutOrNull(2_000) { while (!a11y.isConnected()) kotlinx.coroutines.delay(100) }

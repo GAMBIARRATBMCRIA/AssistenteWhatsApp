@@ -39,7 +39,8 @@ Repetir · Cancelar · Voltar · Parar · Ajuda · Confirmar ("sim", "pode", "ma
 - Dados sensíveis (mensagens) nunca saem do aparelho.
 
 ## 6. Fora de escopo (v1)
-Atender/rejeitar ligações, fazer ligações, enviar imagens/arquivos, leitura de histórico completo, criar grupos, outros aplicativos, multi-idioma, wake-word, LLM local, qualquer funcionalidade online.
+Atender/rejeitar ligações, fazer ligações, enviar imagens/arquivos, leitura de histórico completo, criar grupos, outros aplicativos, multi-idioma, qualquer funcionalidade online.
+Decisão do usuário (2026-12-11): palavra de ativação entra como complemento opcional (PHASE_11), e um modelo de linguagem local entra como interpretador opcional em avaliação (PHASE_10; nunca obrigatório, MASTER §6.3).
 
 ## 7. Métricas de sucesso (para testes com usuários, MASTER §12.3)
 Taxa de intenção correta ≥ 90% em fala natural; resposta a comandos de leitura ≤ 2 s após fim da fala (alvo, validar); tarefa "responder uma mensagem" concluída sem ajuda; zero envios indevidos; usuário relata autonomia.

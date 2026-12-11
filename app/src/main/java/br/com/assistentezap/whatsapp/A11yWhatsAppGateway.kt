@@ -1,5 +1,6 @@
 package br.com.assistentezap.whatsapp
 
+import br.com.assistentezap.core.ChatHistory
 import br.com.assistentezap.core.Evidence
 import br.com.assistentezap.core.MessageKind
 import br.com.assistentezap.core.OperationResult
@@ -26,9 +27,19 @@ class A11yWhatsAppGateway(
     private val scope: CoroutineScope,
     private val maxRecordingMs: Long = 5 * 60_000L,
     private val onRecordingAborted: (reason: String) -> Unit = {},
+    /** PHASE_07 item 8; null = sem leitura do histórico. */
+    private val chatReader: ChatReader? = null,
 ) : WhatsAppGateway {
     override val supportsAudio = true
     override val supportsRecording = true
+    override val supportsHistory: Boolean get() = chatReader != null
+
+    override suspend fun readChat(contactName: String, todayOnly: Boolean): ChatHistory {
+        val reader = chatReader ?: return ChatHistory(WhatsAppGateway.unavailable())
+        val opened = opener.open(messages.fromSender(contactName).lastOrNull()?.chatKey, contactName)
+        if (opened.status != OperationStatus.SUCCESS) return ChatHistory(opened)
+        return reader.read(todayOnly)
+    }
     private var watchdog: Job? = null
 
     override suspend fun playVoice(contactName: String?, ordinal: Int?): OperationResult {
@@ -65,6 +76,7 @@ class A11yWhatsAppGateway(
         val opened = opener.open(chatKey, contactName)
         if (opened.status != OperationStatus.SUCCESS) return opened
         val r = recording.start()
+        Logger.d("Gateway", "gravação → ${r.status} ${r.evidence} ${r.reason}")
         if (r.status == OperationStatus.SUCCESS) {
             watchdog?.cancel()
             watchdog = scope.launch {
@@ -81,7 +93,9 @@ class A11yWhatsAppGateway(
 
     override suspend fun finishRecording(send: Boolean): OperationResult {
         watchdog?.cancel()
-        return recording.finish(send)
+        val r = recording.finish(send)
+        Logger.d("Gateway", "finalizar gravação (enviar=$send) → ${r.status} ${r.evidence} ${r.reason}")
+        return r
     }
 
     override suspend fun cancelRecording(): OperationResult = finishRecording(false)

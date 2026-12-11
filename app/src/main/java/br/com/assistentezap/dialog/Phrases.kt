@@ -1,5 +1,6 @@
 package br.com.assistentezap.dialog
 
+import br.com.assistentezap.core.BusyReason
 import br.com.assistentezap.core.IncomingMessage
 import br.com.assistentezap.core.MessageKind
 
@@ -18,6 +19,10 @@ object Phrases {
     const val NO_OPTION = "Não tenho essa opção."
     const val NO_WHERE_BACK = "Não há para onde voltar."
     const val CONTACT_NOT_FOUND = "Não achei esse contato."
+    const val SAY_NAME_AGAIN = "Tudo bem. Diga o nome de novo."
+    const val ALIAS_NEEDS_CONTACT = "Só consigo guardar apelidos de contatos salvos na agenda."
+    fun contactNotFound(raw: String) = if (raw.isBlank()) CONTACT_NOT_FOUND else "Não achei $raw nos seus contatos."
+    fun confirmContact(name: String) = "Você quis dizer $name?"
     const val SEND_UNCONFIRMED = "Enviei, mas não consegui confirmar."
     const val SEND_FAILED = "Não consegui enviar. Quer tentar de novo?"
     const val BYE = "Até logo."
@@ -31,9 +36,11 @@ object Phrases {
 
     fun chatOpened(name: String) = if (name == SELF_NAME) "Abri a sua conversa." else "Abri a conversa com $name."
 
-    fun askRecord(name: String) =
-        if (name == SELF_NAME) "Gravar um áudio para você? Fale após a vibração. Volume baixo envia, volume alto cancela."
-        else "Gravar um áudio para $name? Fale após a vibração. Volume baixo envia, volume alto cancela."
+    /** Curta e com a resposta esperada: a versão longa ("Fale após o bipe…") deixou o usuário esperando um bipe sem dizer "sim" (teste real 2026-12-11). */
+    fun askRecord(name: String) = "Gravar um áudio para ${if (name == SELF_NAME) "você" else name}? Diga sim."
+
+    /** Dita depois do "sim" e ANTES de gravar: durante a gravação nada é falado (o WhatsApp gravaria a fala do assistente). */
+    const val RECORD_HOWTO = "Fale depois do bipe. Volume baixo envia, volume alto cancela."
 
     fun audioSent(name: String) = if (name == SELF_NAME) "Áudio enviado para você." else "Áudio enviado para $name."
     const val A11Y_OFF = "Preciso que o serviço de acessibilidade do assistente esteja ligado."
@@ -57,6 +64,8 @@ object Phrases {
         "no_button", "click", "not_recording" -> "Não consegui concluir a gravação."
         else -> "Não consegui tocar o áudio."
     }
+    /** Falha ao abrir conversa (OPEN_CHAT): nunca falar de áudio (teste real 2026-12-11: "whatsapp_ui" virava "tocar o áudio"). */
+    fun openFailure(reason: String?) = if (reason == "locked") audioFailure(reason) else "Não consegui abrir a conversa."
     const val CALLS_UNAVAILABLE = "Ainda não consigo ver ligações."
     const val READ_MORE = "Quer ouvir as outras?"
     const val HELP_IDLE = "Você pode dizer: tem mensagem nova, lê as mensagens da Maria, ou responde que estou chegando."
@@ -68,7 +77,21 @@ object Phrases {
 
     fun number(n: Int, fem: Boolean): String = (if (fem) feminine else masculine).getOrNull(n) ?: n.toString()
 
+    /** PHASE_08 4h: até [MAX_LISTED] nomes; o resto só é contado. */
+    fun contactsNamed(raw: String, names: List<String>): String = when (names.size) {
+        0 -> "Não achei contatos com o nome $raw."
+        1 -> "Um contato: ${names[0]}."
+        else -> {
+            val shown = names.take(MAX_LISTED)
+            val list = if (shown.size == names.size) shown.dropLast(1).joinToString(", ") + " e " + shown.last() else shown.joinToString(", ")
+            val more = if (names.size > shown.size) ", e mais ${names.size - shown.size}" else ""
+            "${number(names.size, fem = false).replaceFirstChar { it.uppercase() }} contatos: $list$more."
+        }
+    }
+    private const val MAX_LISTED = 6
+
     fun noMessagesFrom(name: String) = "Nenhuma mensagem de $name."
+    fun noMessagesToday(name: String) = if (name == SELF_NAME) "Nenhuma mensagem de hoje na sua conversa." else "Nenhuma mensagem de hoje na conversa com $name."
     fun contactSaved(alias: String, name: String) = "Certo, $alias é $name."
     fun askWhich(a: String, b: String) = "$a ou $b?"
     /** "escrita" deixa claro que é TEXTO (não áudio) — confusão real de 2026-12-11. */
@@ -80,12 +103,24 @@ object Phrases {
     /** "Você tem três mensagens: duas de Maria e uma de João." */
     fun summary(groups: List<Pair<String, Int>>): String {
         val total = groups.sumOf { it.second }
-        val parts = groups.map { (n, c) -> "${number(c, true)} de $n" }
-        val list = when (parts.size) {
-            1 -> parts[0]
-            else -> parts.dropLast(1).joinToString(", ") + " e " + parts.last()
+        return if (total == 1) "Você tem uma mensagem, de ${groups[0].first}." else "Você tem ${number(total, true)} mensagens: ${countList(groups)}."
+    }
+
+    /** PHASE_07 item 5 (pedido do usuário): "Enquanto você ouvia o áudio, chegaram duas mensagens: uma de Maria e uma de João. Quer ouvir ou responder?" */
+    fun queuedSummary(reason: BusyReason, groups: List<Pair<String, Int>>): String {
+        val whileDoing = when (reason) {
+            BusyReason.AUDIO -> "Enquanto você ouvia o áudio"
+            BusyReason.RECORDING -> "Enquanto você gravava o áudio"
+            BusyReason.CONVERSATION -> "Enquanto conversávamos"
         }
-        return if (total == 1) "Você tem uma mensagem, de ${groups[0].first}." else "Você tem ${number(total, true)} mensagens: $list."
+        val total = groups.sumOf { it.second }
+        val what = if (total == 1) "chegou uma mensagem de ${groups[0].first}" else "chegaram ${number(total, true)} mensagens: ${countList(groups)}"
+        return "$whileDoing, $what. Quer ouvir ou responder?"
+    }
+
+    private fun countList(groups: List<Pair<String, Int>>): String {
+        val parts = groups.map { (n, c) -> "${number(c, true)} de $n" }
+        return if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " e " + parts.last()
     }
 
     /** Mantém ? e ! (entonação de pergunta/exclamação na voz); acrescenta ponto só se não houver pontuação final. */

@@ -40,6 +40,16 @@ object WhatsAppSelectors {
     // clicável) com descrição "Reproduzir mensagem de voz"; bolha `main_layout` com descrição
     // "<remetente>, mensagem de voz, <N> segundos, <hora>, <estado>"; `audio_seekbar` "... N segundo(s) reproduzidos".
     // Durante a reprodução o botão passa a "Pausar mensagem de voz" (VERIFICADO); qualquer rótulo que não comece com "Reproduzir" vale como tocando.
+    // Histórico da conversa — VERIFICADO (2.26.47.82, conversa própria, inspeção `chatdump` 2026-12-11 sem conteúdo):
+    // cada linha é filha direta de `list` com id `conversation_row_<tipo>` (text, voice_note, document, …; avisos do
+    // sistema como `conversation_row_ephemeral_setting_change` não têm hora). O separador de dia
+    // (`conversation_row_date_divider`) fica DENTRO da 1ª linha do dia. `date` = hora; `status` (tiques) só nas
+    // mensagens enviadas por mim (em recebidas NÃO VERIFICADO: inferido do padrão do WhatsApp); `description` do áudio = "m:ss".
+    const val ROW_PREFIX = "conversation_row_"
+    val DATE_DIVIDER = listOf("conversation_row_date_divider")
+    val ROW_TIME = listOf("date")
+    val ROW_STATUS = listOf("status")
+    val VOICE_DURATION = listOf("description")
     val VOICE_CONTROL = listOf("control_btn")
     const val VOICE_PLAY_PREFIX = "Reproduzir mensagem de voz"
     val VOICE_ROW = listOf("conversation_row_voice_note")

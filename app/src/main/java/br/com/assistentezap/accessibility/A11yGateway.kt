@@ -8,9 +8,13 @@ interface A11yGateway {
     fun click(node: UiNode): Boolean
     fun setText(node: UiNode, text: String): Boolean
     fun scrollBackward(node: UiNode): Boolean
+    fun scrollForward(node: UiNode): Boolean = false
     fun back(): Boolean
     /** Abre o WhatsApp (tela principal). */
     fun launchWhatsApp(): Boolean
+
+    /** Área da tela em px (null = desconhecida). Gestos usam coordenadas: nó fora dela ainda está entrando na tela. */
+    fun screenBounds(): Bounds? = null
 
     /**
      * Gesto "tocar e segurar" no centro de [node] por [holdMs]; depois, se [dy] != 0, desliza [dy] px na vertical

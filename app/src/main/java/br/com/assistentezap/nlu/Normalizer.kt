@@ -38,7 +38,10 @@ object Normalizer {
     }
 
     fun clean(word: String): String {
-        val decomposed = JNormalizer.normalize(word.lowercase(), JNormalizer.Form.NFD)
+        var decomposed = JNormalizer.normalize(word.lowercase(), JNormalizer.Form.NFD).trimEnd { !it.isLetterOrDigit() && it != '̃' }
+        // "ã" final soa "an" em pt-BR ("Natã" = "Natan", "Bernã" = "Bernan"; PHASE_08 4e): sem isto o acento sumiria
+        // e "nata" casaria com "Nonato". Vale igual para a fala e para os nomes dos contatos.
+        if (decomposed.endsWith("ã")) decomposed = decomposed.dropLast(1) + "n"
         val sb = StringBuilder()
         for (c in decomposed) {
             if (Character.getType(c) == Character.NON_SPACING_MARK.toInt()) continue

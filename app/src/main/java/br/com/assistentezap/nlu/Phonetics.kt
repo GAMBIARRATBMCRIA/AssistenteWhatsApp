@@ -26,11 +26,12 @@ object Phonetics {
     }
 
     /**
-     * Chave fonética aproximada: reescreve dígrafos do português, descarta vogais (exceto a inicial),
+     * Chave fonética aproximada: reescreve dígrafos do português, "m" final → "n", descarta vogais (exceto a inicial),
      * funde consoantes parecidas (surda/sonora) e colapsa repetições.
      */
     fun key(word: String): String {
-        var w = word.replace(" ", "")
+        // "m" final é nasal como "n" ("Natam" = "Natan"; PHASE_08 4e).
+        var w = word.replace(Regex("m\\b"), "n").replace(" ", "")
         if (w.isEmpty()) return ""
         w = w.replace("ch", "x").replace("lh", "li").replace("nh", "ni")
             .replace("qu", "k").replace("gu", "g").replace("ph", "f")

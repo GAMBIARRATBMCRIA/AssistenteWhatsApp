@@ -1,5 +1,6 @@
 package br.com.assistentezap.dialog
 
+import br.com.assistentezap.core.ChatEntry
 import br.com.assistentezap.core.ContactCandidate
 import br.com.assistentezap.core.ContactRef
 import br.com.assistentezap.core.Evidence
@@ -7,6 +8,7 @@ import br.com.assistentezap.core.IncomingMessage
 import br.com.assistentezap.core.IntentType
 import br.com.assistentezap.core.Interpretation
 import br.com.assistentezap.core.InterpretationSource
+import br.com.assistentezap.core.MessageKind
 import br.com.assistentezap.core.MessageScope
 import br.com.assistentezap.core.OperationResult
 import br.com.assistentezap.core.OperationStatus
@@ -43,7 +45,10 @@ sealed interface DialogState {
     /** "Para quem?" — guarda o pedido ORIGINAL (responder, áudio, ler…) para continuar exatamente com ele. */
     data class AwaitingRecipient(val original: Interpretation) : DialogState
     data class AwaitingChoice(val options: List<ResolvedContact>, val original: Interpretation, val tries: Int = 0) : DialogState
-    data class AwaitingMore(val remaining: List<IncomingMessage>) : DialogState
+    /** Nome parecido, não exato ("Natã" → Nonato Paraíba): nada é executado antes do "sim". */
+    data class AwaitingContactConfirm(val contact: ResolvedContact, val original: Interpretation) : DialogState
+    /** [about] ≠ null: lendo o histórico da conversa com esse contato (o contexto fica nele, não no remetente). */
+    data class AwaitingMore(val remaining: List<IncomingMessage>, val about: ResolvedContact? = null) : DialogState
     data class AwaitingRecordStart(val contact: ResolvedContact) : DialogState
     data class Recording(val contact: ResolvedContact) : DialogState
 }
@@ -72,8 +77,10 @@ class DialogManager(
     private val isAudioPlaying: () -> Boolean = { false },
     /** Problemas que impedem funções (ex.: acessibilidade desligada após atualização, KL-23). Falado 1× por sessão. */
     private val healthIssues: suspend () -> List<String> = { emptyList() },
-    /** Sinal tátil de "pode falar" (vibração: não vaza para dentro da gravação como um bipe falado). */
+    /** Sinal de "pode falar" ao iniciar a gravação (bipe curto + vibração; pedido do usuário 2026-12-11). */
     private val signal: () -> Unit = {},
+    /** PHASE_07 item 5: mensagens que chegaram durante áudio/gravação/conversa (fila do `Announcer`). */
+    private val takeQueued: () -> br.com.assistentezap.core.QueuedNotices? = { null },
 ) {
     private val _state = MutableStateFlow<DialogState>(DialogState.Idle)
     val state: StateFlow<DialogState> = _state.asStateFlow()
@@ -82,6 +89,12 @@ class DialogManager(
 
     private var selected: ResolvedContact? = null
     private var lastGroups: List<MessageGroup> = emptyList()
+    /** Contatos que o usuário recusou ("não é ele") no pedido em curso: não são oferecidos de novo. */
+    private val rejected = HashSet<Long>()
+    /** Histórico lido (item 8): áudio → posição contada do fim da conversa; e os do último lote lido. */
+    private var historyVoiceFromEnd: Map<String, Int> = emptyMap()
+    private var historyAudios: List<Int> = emptyList()
+    private var historyOf: String? = null
     private var lastActivity = clock()
     private var unknownStreak = 0
     @Volatile private var sessionActive = false
@@ -90,6 +103,8 @@ class DialogManager(
         get() = if (_state.value is DialogState.AwaitingBody) RecognitionMode.DICTATION else RecognitionMode.COMMAND
 
     // ---------- sessão por voz ----------
+
+    val isSessionActive: Boolean get() = sessionActive
 
     /** Uma ativação: ouve → entende → age, até STOP, silêncio repetido ou erro. */
     suspend fun runSession() {
@@ -102,6 +117,7 @@ class DialogManager(
         var silences = 0
         healthIssues().takeIf { it.isNotEmpty() }?.let { say(it.joinToString(" ")) }
         while (sessionActive) {
+            deliverQueued()
             val ev = recognizer.listen(nextListenMode).first { it is RecognizerEvent.Final || it is RecognizerEvent.Failed }
             when (ev) {
                 is RecognizerEvent.Final -> { silences = 0; handleText(ev.utterance.text) }
@@ -127,6 +143,8 @@ class DialogManager(
         if (now - lastActivity > ttlMs) resetContext()
         lastActivity = now
         _transcript.value = (_transcript.value + TranscriptLine(true, text)).takeLast(60)
+        val st = _state.value
+        if (st !is DialogState.AwaitingContactConfirm && st !is DialogState.AwaitingRecipient && st !is DialogState.AwaitingChoice) rejected.clear()
 
         when (val s = _state.value) {
             is DialogState.AwaitingBody -> {
@@ -147,6 +165,10 @@ class DialogManager(
                     receiveChoice(s, text); return
                 }
             }
+            is DialogState.AwaitingContactConfirm -> {
+                val i = interpreter.interpret(text, interpretationContext())
+                if (i.source != InterpretationSource.UNIVERSAL && correctContact(s, text, i)) return
+            }
             else -> Unit
         }
         val interp = interpreter.interpret(text, interpretationContext())
@@ -155,14 +177,15 @@ class DialogManager(
     }
 
     private fun interpretationContext(): InterpretationContext = when (val s = _state.value) {
-        is DialogState.AwaitingConfirmation, is DialogState.AwaitingMore, is DialogState.AwaitingRecordStart -> InterpretationContext(DialogMode.AWAITING_CONFIRMATION)
+        is DialogState.AwaitingConfirmation, is DialogState.AwaitingMore, is DialogState.AwaitingRecordStart,
+        is DialogState.AwaitingContactConfirm -> InterpretationContext(DialogMode.AWAITING_CONFIRMATION)
         is DialogState.Listing -> InterpretationContext(DialogMode.LISTING, s.groups.size)
         is DialogState.Recording -> InterpretationContext(DialogMode.RECORDING)
         else -> InterpretationContext(DialogMode.IDLE, lastGroups.size)
     }
 
     private fun resetContext() {
-        selected = null; lastGroups = emptyList(); _state.value = DialogState.Idle
+        selected = null; lastGroups = emptyList(); historyAudios = emptyList(); _state.value = DialogState.Idle
     }
 
     private suspend fun say(text: String): SpeechEventType {
@@ -177,7 +200,13 @@ class DialogManager(
         unknownStreak = 0
         // Pedido novo abandona confirmações pendentes: um "sim" depois NÃO pode disparar a ação antiga.
         val pending = _state.value
-        if ((pending is DialogState.AwaitingRecordStart || pending is DialogState.AwaitingMore ||
+        // "Sim, manda o áudio" respondendo a "Gravar um áudio para X?" confirma; só outro contato é pedido novo.
+        if (pending is DialogState.AwaitingRecordStart && i.intent == IntentType.SEND_AUDIO &&
+            (i.entities.contact?.candidates?.any { it.contactId == pending.contact.id } ?: true)
+        ) { startRecording(pending.contact); return }
+        // "Lê as outras" respondendo a "Quer ouvir as outras?" continua a MESMA lista (teste real 2026-12-11: ia ao cache → "Nada novo.").
+        if (pending is DialogState.AwaitingMore && i.intent == IntentType.READ_MESSAGES) { readMessages(pending.remaining, pending.about); return }
+        if ((pending is DialogState.AwaitingRecordStart || pending is DialogState.AwaitingMore || pending is DialogState.AwaitingContactConfirm ||
                 (pending is DialogState.AwaitingConfirmation && i.intent != IntentType.REPLY_TEXT)) &&
             i.source != InterpretationSource.UNIVERSAL
         ) _state.value = DialogState.Idle
@@ -212,9 +241,10 @@ class DialogManager(
             IntentType.OPEN_CHAT -> withContact(i) { c ->
                 val r = gateway.openChat(c.name)
                 when (r.status) {
-                    OperationStatus.SUCCESS -> { selected = c; _state.value = DialogState.Idle; say(Phrases.chatOpened(c.name)); sessionActive = false }
+                    // PHASE_07 item 4: a conversa segue (o microfone capta com o WhatsApp na frente — teste real 2026-12-11).
+                    OperationStatus.SUCCESS -> { selected = c; _state.value = DialogState.Idle; say(Phrases.chatOpened(c.name)) }
                     OperationStatus.UNAVAILABLE -> say(if (r.reason == "not_implemented") Phrases.NOT_AVAILABLE_YET else Phrases.A11Y_OFF)
-                    else -> say(Phrases.audioFailure(r.reason))
+                    else -> say(Phrases.openFailure(r.reason))
                 }
             }
             IntentType.STOP_AUDIO -> {
@@ -223,6 +253,10 @@ class DialogManager(
                 else if (r.status == OperationStatus.FAILED) say(Phrases.audioFailure(r.reason)) else say(Phrases.OK)
             }
             IntentType.SEND_AUDIO -> withContact(i) { askRecord(it) }
+            IntentType.LIST_CONTACTS -> {
+                val raw = i.entities.contact?.raw.orEmpty()
+                say(if (raw.isBlank()) Phrases.DIDNT_UNDERSTAND else Phrases.contactsNamed(raw, contacts.withName(Normalizer.key(raw)).map { it.displayName }))
+            }
             IntentType.FINISH_AUDIO -> if (_state.value is DialogState.Recording) finishRecording(send = true) else say(Phrases.NOT_RECORDING)
             IntentType.UNKNOWN -> onUnknown()
         }
@@ -244,11 +278,21 @@ class DialogManager(
         val name: String? = if (ref == null) selected?.name else when (val r = resolve(ref)) {
             is Resolution.One -> r.c.name
             is Resolution.Ambiguous -> { askChoice(listOf(r.a, r.b), i); return }
-            is Resolution.NotFound -> { say(Phrases.CONTACT_NOT_FOUND); return }
+            is Resolution.Uncertain -> { askContactConfirm(r.c, i); return }
+            is Resolution.NotFound -> { _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)); return }
         }
         if (!gateway.supportsAudio) { say(Phrases.NOT_AVAILABLE_YET); return }
+        // Logo após ler o histórico (item 8): "toca esse" / "toca o segundo" = áudios desse lote, na ordem lida.
+        val o = i.entities.ordinal
+        val ordinal = if (ref == null && historyAudios.isNotEmpty() && selected?.name == historyOf) {
+            when {
+                o == null || o == 0 -> historyAudios.last()
+                o > 0 -> historyAudios.getOrNull(o - 1)
+                else -> historyAudios.getOrNull(historyAudios.size + o)
+            } ?: run { say(Phrases.audioFailure("no_option")); return }
+        } else o
         say(Phrases.willPlay(name))
-        val r = gateway.playVoice(name, i.entities.ordinal)
+        val r = gateway.playVoice(name, ordinal)
         when (r.status) {
             OperationStatus.SUCCESS, OperationStatus.UNCONFIRMED -> { _state.value = DialogState.Idle; sessionActive = false; resumeAfterAudio = true }
             OperationStatus.UNAVAILABLE -> say(Phrases.A11Y_OFF)
@@ -265,6 +309,8 @@ class DialogManager(
     }
 
     private suspend fun startRecording(c: ResolvedContact) {
+        _state.value = DialogState.Idle
+        if (say(Phrases.RECORD_HOWTO) == SpeechEventType.INTERRUPTED) return
         val r = gateway.startRecording(c.name)
         if (r.status == OperationStatus.SUCCESS) {
             _state.value = DialogState.Recording(c)
@@ -317,10 +363,11 @@ class DialogManager(
     private suspend fun confirm() {
         when (val s = _state.value) {
             is DialogState.AwaitingConfirmation -> send(s.draft)
-            is DialogState.AwaitingMore -> readMessages(s.remaining)
+            is DialogState.AwaitingMore -> readMessages(s.remaining, s.about)
             is DialogState.AwaitingRecordStart -> startRecording(s.contact)
             is DialogState.Recording -> finishRecording(send = true)
             is DialogState.AwaitingChoice -> say("Qual deles?")
+            is DialogState.AwaitingContactConfirm -> { _state.value = DialogState.Idle; withChosen(s.original, s.contact)?.let { dispatch(it) } }
             else -> say(Phrases.NOTHING_TO_CONFIRM)
         }
     }
@@ -331,6 +378,13 @@ class DialogManager(
             is DialogState.AwaitingMore -> { _state.value = DialogState.Idle; say(Phrases.OK) }
             is DialogState.AwaitingRecordStart -> { _state.value = DialogState.Idle; say(Phrases.CANCELLED) }
             is DialogState.Recording -> finishRecording(send = false)
+            is DialogState.AwaitingContactConfirm -> if (s.original.intent == IntentType.ASSIGN_ALIAS) {
+                _state.value = DialogState.Idle; say(Phrases.CANCELLED)
+            } else {
+                s.contact.id?.let { rejected += it }
+                _state.value = DialogState.AwaitingRecipient(s.original.copy(entities = s.original.entities.copy(contact = null)))
+                say(Phrases.SAY_NAME_AGAIN)
+            }
             else -> say("Ok.")
         }
     }
@@ -341,6 +395,25 @@ class DialogManager(
             is DialogState.AwaitingConfirmation -> { _state.value = DialogState.AwaitingBody(s.draft.contact); say(Phrases.WHAT_TO_SAY) }
             else -> say(Phrases.NO_WHERE_BACK)
         }
+    }
+
+    // ---------- mensagens que chegaram durante uma operação (PHASE_07 item 5) ----------
+
+    /**
+     * Resumo único das mensagens da fila, que vira a lista atual ("a primeira", "responde a Maria"; "sim" lê todas).
+     * Na sessão só entre turnos sem pergunta pendente; fora da sessão sempre (pergunta antiga sem ninguém ouvindo é
+     * descartada — mais seguro que um "sim" tardio enviar algo). true se falou.
+     */
+    suspend fun deliverQueued(): Boolean {
+        val s = _state.value
+        if (sessionActive && s !is DialogState.Idle && s !is DialogState.Listing) return false
+        val q = takeQueued() ?: return false
+        val groups = group(q.messages)
+        lastGroups = groups
+        lastActivity = clock()
+        _state.value = DialogState.AwaitingMore(q.messages)
+        say(Phrases.queuedSummary(q.reason, groups.map { it.sender to it.messages.size }))
+        return true
     }
 
     // ---------- leitura ----------
@@ -363,21 +436,71 @@ class DialogManager(
         readMessages(pending)
     }
 
-    /** Lê até [MAX_READ] mensagens seguidas; se sobrar, oferece continuar. */
-    private suspend fun readMessages(list: List<IncomingMessage>) {
-        val batch = list.take(MAX_READ)
+    /**
+     * Lê até [MAX_READ] mensagens seguidas; se sobrar, oferece continuar. [about] ≠ null: histórico da conversa
+     * com esse contato (não é cache: nada a marcar como lido; os áudios lidos viram alvo de "toca esse/o segundo").
+     */
+    private suspend fun readMessages(list: List<IncomingMessage>, about: ResolvedContact? = null, max: Int = MAX_READ) {
+        val batch = list.take(max)
+        historyAudios = emptyList()
         for (m in batch) {
             if (say(Phrases.message(m)) == SpeechEventType.INTERRUPTED) { _state.value = DialogState.Idle; return }
         }
-        messages.markRead(batch.map { it.id })
-        batch.lastOrNull()?.let { selected = resolveSender(it) }
-        val rest = list.drop(MAX_READ)
+        if (about == null) {
+            messages.markRead(batch.map { it.id })
+            batch.lastOrNull()?.let { selected = resolveSender(it) }
+        } else {
+            selected = about
+            historyOf = about.name
+            historyAudios = batch.mapNotNull { historyVoiceFromEnd[it.id] }
+        }
+        val rest = list.drop(max)
         if (rest.isEmpty()) _state.value = DialogState.Idle
-        else { _state.value = DialogState.AwaitingMore(rest); say(Phrases.READ_MORE) }
+        else { _state.value = DialogState.AwaitingMore(rest, about); say(Phrases.READ_MORE) }
     }
+
+    /**
+     * PHASE_07 item 8: lê da própria conversa no WhatsApp (o cache só tem o que chegou por notificação).
+     * "Últimas" = as [MAX_READ] mais recentes; "de hoje" = todas desde o separador, sem pausa.
+     */
+    private suspend fun readHistory(c: ResolvedContact, i: Interpretation) {
+        val today = i.entities.scope == MessageScope.TODAY
+        val h = gateway.readChat(c.name, today)
+        selected = c
+        _state.value = DialogState.Idle
+        when (h.result.status) {
+            OperationStatus.SUCCESS, OperationStatus.UNCONFIRMED -> Unit
+            OperationStatus.UNAVAILABLE -> { say(if (h.result.reason == "not_implemented") Phrases.NOT_AVAILABLE_YET else Phrases.A11Y_OFF); return }
+            OperationStatus.FAILED -> { say(Phrases.openFailure(h.result.reason)); return }
+        }
+        if (h.entries.isEmpty()) { say(if (today) Phrases.noMessagesToday(c.name) else Phrases.noMessagesFrom(c.name)); return }
+        // Posição de cada áudio contada do fim da conversa (-1 = último): é o que `playVoice` entende.
+        var voices = 0
+        val fromEnd = HashMap<String, Int>()
+        val all = h.entries.mapIndexed { k, e -> e.toMessage("$HISTORY_ID$k", c.name) }
+        for (k in h.entries.indices.reversed()) if (h.entries[k].kind == MessageKind.VOICE) fromEnd[all[k].id] = -(++voices)
+        historyVoiceFromEnd = fromEnd
+        val ord = i.entities.ordinal
+        val list = when {
+            i.entities.scope == MessageScope.LAST || ord == -1 -> listOf(all.last())
+            ord != null && ord > 0 -> listOf(all.getOrNull(ord - 1) ?: run { say(Phrases.NO_OPTION); return })
+            today -> all
+            else -> all.takeLast(MAX_READ)
+        }
+        // O que foi pedido é lido inteiro: "de hoje" parava no 5º item e perguntava (teste real 2026-12-11).
+        readMessages(list, about = c, max = list.size)
+    }
+
+    private fun ChatEntry.toMessage(id: String, contactName: String) = IncomingMessage(
+        id = id, chatKey = "", senderName = if (fromMe == true) Phrases.SELF_NAME else contactName,
+        isGroup = false, groupName = null, kind = kind, text = text, voiceDurationSec = voiceDurationSec,
+        postedAt = 0L, notifKey = null, replyAvailable = false,
+    )
 
     private suspend fun readFrom(c: ResolvedContact, i: Interpretation) {
         var list = messages.fromSender(c.name)
+        // Sem nada no cache (ou "de hoje"): lê a conversa no WhatsApp, se o gateway souber.
+        if (gateway.supportsHistory && (list.isEmpty() || i.entities.scope == MessageScope.TODAY)) { readHistory(c, i); return }
         if (list.isEmpty()) { selected = c; _state.value = DialogState.Idle; say(Phrases.noMessagesFrom(c.name)); return }
         val ord = i.entities.ordinal
         if (i.entities.scope == MessageScope.LAST || ord == -1) list = listOf(list.last())
@@ -455,7 +578,8 @@ class DialogManager(
         when {
             r.status == OperationStatus.SUCCESS && r.evidence >= Evidence.E2 -> { _state.value = DialogState.Idle; selected = d.contact; say(Phrases.sent(d.contact.name)) }
             r.status == OperationStatus.SUCCESS || r.status == OperationStatus.UNCONFIRMED -> { _state.value = DialogState.Idle; say(Phrases.SEND_UNCONFIRMED) }
-            r.status == OperationStatus.UNAVAILABLE -> { _state.value = DialogState.Idle; say(Phrases.NOT_AVAILABLE_YET) }
+            // Acessibilidade desligada ≠ "não sei fazer isso" (teste real 2026-12-11: o serviço estava desligado e o app disse "Ainda não sei fazer isso").
+            r.status == OperationStatus.UNAVAILABLE -> { _state.value = DialogState.Idle; say(if (r.reason == "not_implemented") Phrases.NOT_AVAILABLE_YET else Phrases.A11Y_OFF) }
             else -> { _state.value = DialogState.AwaitingConfirmation(d); say(Phrases.SEND_FAILED) }
         }
     }
@@ -467,9 +591,14 @@ class DialogManager(
         val target = i.entities.aliasTarget
         if (alias.isEmpty() || target == null) { say(Phrases.DIDNT_UNDERSTAND); return }
         when (val r = resolve(target)) {
-            is Resolution.One -> { aliases.saveAlias(alias, r.c.id ?: return); say(Phrases.contactSaved(alias, r.c.name)) }
+            // Só contatos da agenda guardam apelido (ids ≤ 0 = conversa própria ou remetente fora da agenda: o apelido se perderia).
+            is Resolution.One -> {
+                val id = r.c.id?.takeIf { it > 0 } ?: run { say(Phrases.ALIAS_NEEDS_CONTACT); return }
+                aliases.saveAlias(alias, id); say(Phrases.contactSaved(alias, r.c.name))
+            }
             is Resolution.Ambiguous -> askChoice(listOf(r.a, r.b), i)
-            is Resolution.NotFound -> say(Phrases.CONTACT_NOT_FOUND)
+            is Resolution.Uncertain -> askContactConfirm(r.c, i)
+            is Resolution.NotFound -> say(Phrases.contactNotFound(r.raw))
         }
     }
 
@@ -488,6 +617,8 @@ class DialogManager(
     private sealed interface Resolution {
         data class One(val c: ResolvedContact) : Resolution
         data class Ambiguous(val a: ResolvedContact, val b: ResolvedContact) : Resolution
+        /** Só parecido (pronúncia, sobrenome): exige confirmação antes de qualquer ação. */
+        data class Uncertain(val c: ResolvedContact) : Resolution
         data class NotFound(val raw: String) : Resolution
     }
 
@@ -495,14 +626,33 @@ class DialogManager(
         if (id == ContactCandidate.SELF_ID) Phrases.SELF_NAME else lexicon.entries().firstOrNull { it.contactId == id }?.displayName
 
     private fun resolve(ref: ContactRef): Resolution {
-        val cands = ref.candidates.filter { it.score >= MIN_CONTACT_SCORE }
-        val top = cands.firstOrNull() ?: return Resolution.NotFound(ref.raw)
+        val cands = ref.candidates.filter { it.score >= MIN_CONTACT_SCORE && it.contactId !in rejected }
+        val top = cands.firstOrNull() ?: return announced(ref) ?: Resolution.NotFound(ref.raw)
         val second = cands.drop(1).firstOrNull { it.contactId != top.contactId }
         val a = ResolvedContact(top.contactId, nameOf(top.contactId) ?: ref.raw)
         if (second != null && top.score < EXACT_SCORE && top.score - second.score < AMBIGUITY_GAP) {
-            return Resolution.Ambiguous(a, ResolvedContact(second.contactId, nameOf(second.contactId) ?: ref.raw))
+            return announced(ref) ?: Resolution.Ambiguous(a, ResolvedContact(second.contactId, nameOf(second.contactId) ?: ref.raw))
         }
-        return Resolution.One(a)
+        return if (top.score >= CERTAIN_SCORE) Resolution.One(a) else announced(ref) ?: Resolution.Uncertain(a)
+    }
+
+    /**
+     * Nomes que o assistente acabou de anunciar (resumo, leitura, conversa atual) têm preferência quando a resolução normal
+     * não é certa: "Camilla Set Novo" logo após "três de Camila CTF Novo" pergunta por Camila CTF Novo, não por outra
+     * Camila nem "Não achei" (teste real 2026-12-11). Abaixo de [EXACT_SCORE] sempre pergunta antes de agir.
+     */
+    private fun announced(ref: ContactRef): Resolution? {
+        if (ref.raw.isBlank()) return null
+        val keys = (lastGroups.map { it.sender } + listOfNotNull(selected?.name)).mapTo(HashSet()) { Normalizer.key(it) }
+        if (keys.isEmpty()) return null
+        val spoken = Normalizer.key(ref.raw)
+        val (e, score) = lexicon.entries()
+            .filter { Normalizer.key(it.displayName) in keys && it.contactId !in rejected }
+            .map { it to contacts.looseScore(spoken, it) }
+            .maxByOrNull { it.second } ?: return null
+        if (score < ANNOUNCED_MIN_SCORE) return null
+        val c = ResolvedContact(e.contactId, e.displayName)
+        return if (score >= EXACT_SCORE) Resolution.One(c) else Resolution.Uncertain(c)
     }
 
     private suspend fun withContact(i: Interpretation, block: suspend (ResolvedContact) -> Unit) {
@@ -516,8 +666,45 @@ class DialogManager(
         when (val r = resolve(ref)) {
             is Resolution.One -> block(r.c)
             is Resolution.Ambiguous -> askChoice(listOf(r.a, r.b), i)
-            is Resolution.NotFound -> { _state.value = DialogState.Idle; say(Phrases.CONTACT_NOT_FOUND) }
+            is Resolution.Uncertain -> askContactConfirm(r.c, i)
+            is Resolution.NotFound -> { _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)) }
         }
+    }
+
+    private suspend fun askContactConfirm(c: ResolvedContact, original: Interpretation) {
+        _state.value = DialogState.AwaitingContactConfirm(c, original)
+        say(Phrases.confirmContact(c.name))
+    }
+
+    /**
+     * "Não, Natan", "não, é o Natan" ou só "Natan" respondendo a "Você quis dizer X?" (teste real 2026-12-11):
+     * refaz o MESMO pedido com o nome novo, sem o contato recusado (o ASR repetir "Natã" vira "Não achei Natã").
+     * Nome sem "não" só conta se casar com algum contato; senão segue o fluxo normal ("Não entendi").
+     */
+    private suspend fun correctContact(s: DialogState.AwaitingContactConfirm, text: String, i: Interpretation): Boolean {
+        val n = Normalizer.normalize(text)
+        val t = n.tokens
+        val denied = t.firstOrNull() == "nao"
+        if (!denied && i.intent != IntentType.UNKNOWN) return false
+        var from = if (denied) 1 else 0
+        while (from < t.size && t[from] in CORRECTION_FILLERS) from++
+        if (t.size - from !in 1..3) return false
+        val name = n.original(from, t.size).trim().trimEnd('.', ',', '!', '?', ';', ':')
+        val cands = contacts.resolve(Normalizer.key(name)).filter { it.contactId != s.contact.id }
+        if (!denied && cands.none { it.score >= MIN_CONTACT_SCORE }) return false
+        s.contact.id?.let { rejected += it }
+        _state.value = DialogState.Idle
+        val ref = ContactRef(name, cands)
+        val e = s.original.entities
+        dispatch(s.original.copy(entities = if (s.original.intent == IntentType.ASSIGN_ALIAS) e.copy(aliasTarget = ref) else e.copy(contact = ref)))
+        return true
+    }
+
+    /** O pedido original com o contato escolhido/confirmado (nota 1 → resolve como certo). */
+    private fun withChosen(original: Interpretation, c: ResolvedContact): Interpretation? {
+        val chosen = ContactRef(c.name, listOf(ContactCandidate(c.id ?: return null, 1f)))
+        return if (original.intent == IntentType.ASSIGN_ALIAS) original.copy(entities = original.entities.copy(aliasTarget = chosen))
+        else original.copy(entities = original.entities.copy(contact = chosen))
     }
 
     private suspend fun askChoice(options: List<ResolvedContact>, original: Interpretation, tries: Int = 0) {
@@ -538,11 +725,7 @@ class DialogManager(
             askChoice(s.options, s.original, s.tries + 1); return
         }
         _state.value = DialogState.Idle
-        val chosen = ContactRef(pick.name, listOf(ContactCandidate(pick.id ?: return, 1f)))
-        val replaced = if (s.original.intent == IntentType.ASSIGN_ALIAS)
-            s.original.copy(entities = s.original.entities.copy(aliasTarget = chosen))
-        else s.original.copy(entities = s.original.entities.copy(contact = chosen))
-        dispatch(replaced)
+        dispatch(withChosen(s.original, pick) ?: return)
     }
 
     private fun resolveSender(m: IncomingMessage): ResolvedContact {
@@ -552,8 +735,14 @@ class DialogManager(
 
     companion object {
         const val MAX_READ = 5
+        private const val HISTORY_ID = "chat:"
         const val MIN_CONTACT_SCORE = 0.7f
         const val AMBIGUITY_GAP = 0.1f
         const val EXACT_SCORE = 0.99f
+        /** Nome completo, apelido ou primeiro nome (0,9); abaixo disso é só parecido e pede confirmação. */
+        const val CERTAIN_SCORE = 0.9f
+        /** Mínimo para preferir um nome recém-anunciado (sempre com confirmação). */
+        const val ANNOUNCED_MIN_SCORE = 0.6f
+        private val CORRECTION_FILLERS = setOf("e", "o", "a", "eu", "quis", "quero", "dizer", "falei", "disse", "era")
     }
 }

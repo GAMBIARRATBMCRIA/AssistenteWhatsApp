@@ -20,11 +20,28 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
         if (s.isEmpty()) return emptyList()
         val sTokens = s.split(' ')
         return lexicon.entries().mapNotNull { e ->
-            val names = (listOf(e.displayName) + e.aliases).map { Normalizer.key(it) }.filter { it.isNotEmpty() }
-            val best = names.maxOfOrNull { scoreName(s, sTokens, it) } ?: 0f
+            val best = names(e).maxOfOrNull { scoreName(s, sTokens, it) } ?: 0f
             if (best >= MIN_SCORE) ContactCandidate(e.contactId, best) else null
         }.sortedByDescending { it.score }.take(3)
     }
+
+    /**
+     * Pontuação tolerante, só para nomes que o assistente ACABOU de anunciar (PHASE_07): além da normal, compara a
+     * grafia com o nome inteiro e com o início do nome (mesmo nº de palavras) — "camilla set novo" ~ "camila ctf novo",
+     * "nata" ~ "natan" (teste real 2026-12-11). Quem usa continua pedindo confirmação abaixo de 0,9.
+     */
+    fun looseScore(spoken: String, e: LexiconEntry): Float {
+        val s = spoken.trim()
+        if (s.isEmpty()) return 0f
+        val sTokens = s.split(' ')
+        return names(e).maxOfOrNull { n ->
+            val head = n.split(' ').take(sTokens.size).joinToString(" ")
+            maxOf(scoreName(s, sTokens, n), Phonetics.similarity(s, n) * 0.85f, Phonetics.similarity(s, head) * 0.85f)
+        } ?: 0f
+    }
+
+    private fun names(e: LexiconEntry) =
+        (listOf(e.displayName) + e.aliases + listOfNotNull(spokenAcronyms(e.displayName))).map { Normalizer.key(it) }.filter { it.isNotEmpty() }
 
     private fun scoreName(s: String, sTokens: List<String>, name: String): Float {
         if (s == name) return 1f
@@ -38,8 +55,33 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
         if (s.length >= 4 && name.length >= 4) {
             val sim = Phonetics.similarity(s, name)
             if (sim >= 0.75f) best = maxOf(best, sim * 0.85f)
+            // Esqueleto de consoantes quase igual ("camila set brito" ~ "camila cetefe brito"); sempre < 0,9 → confirma.
+            val ks = Phonetics.key(s); val kn = Phonetics.key(name)
+            if (ks.length >= 5 && kn.length >= 5) {
+                val ksim = Phonetics.similarity(ks, kn)
+                if (ksim >= 0.85f) best = maxOf(best, ksim * 0.85f)
+            }
         }
         return best
+    }
+
+    /**
+     * Contatos cujo nome tem todas as palavras ditas, iguais ou com o mesmo som ("natan" acha "Natan CTF"; PHASE_08 4h).
+     * [spoken] normalizado. Sem a conversa própria.
+     */
+    fun withName(spoken: String): List<LexiconEntry> {
+        val words = spoken.trim().split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        fun same(w: String, n: String) = w == n || (w.length >= 3 && Phonetics.key(w).length >= 2 && Phonetics.key(w) == Phonetics.key(n))
+        return lexicon.entries().filter { e ->
+            e.contactId != ContactCandidate.SELF_ID && names(e).any { name -> val nt = name.split(' '); words.all { w -> nt.any { same(w, it) } } }
+        }
+    }
+
+    /** O nome (ou apelido/forma falada) do contato contém todas estas palavras normalizadas. */
+    fun nameHasAll(contactId: Long, words: List<String>): Boolean {
+        val e = lexicon.entries().firstOrNull { it.contactId == contactId } ?: return false
+        return names(e).any { n -> n.split(' ').containsAll(words) }
     }
 
     /** Procura o melhor trecho de 1..3 tokens que seja um contato, em [from, to). */
@@ -49,9 +91,12 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
             var i = from
             while (i + n <= to) {
                 val span = tokens.subList(i, i + n)
-                if (span.none { it in Lexicon.STOP }) {
+                val stops = span.filter { it in Lexicon.STOP }
+                if (span.first() !in Lexicon.STOP) {
                     val c = resolve(span.joinToString(" "))
-                    if (c.isNotEmpty() && c.first().score >= FIND_THRESHOLD &&
+                    // Palavra comum no meio/fim só vale se faz parte do nome do contato ("Camila CTF Novo"; PHASE_08).
+                    val stopsOk = stops.isEmpty() || c.firstOrNull()?.let { top -> nameHasAll(top.contactId, stops) } == true
+                    if (stopsOk && c.isNotEmpty() && c.first().score >= FIND_THRESHOLD &&
                         (best == null || c.first().score > best.candidates.first().score + 1e-6f)
                     ) best = Match(i, i + n, c)
                 }
@@ -64,5 +109,30 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
     companion object {
         const val MIN_SCORE = 0.6f
         const val FIND_THRESHOLD = 0.7f
+
+        /** Nome das letras em pt-BR (dado da língua, não lista de nomes). */
+        private val LETTER_NAMES = mapOf(
+            'A' to "a", 'B' to "be", 'C' to "ce", 'D' to "de", 'E' to "e", 'F' to "efe", 'G' to "ge", 'H' to "aga",
+            'I' to "i", 'J' to "jota", 'K' to "ca", 'L' to "ele", 'M' to "eme", 'N' to "ene", 'O' to "o", 'P' to "pe",
+            'Q' to "que", 'R' to "erre", 'S' to "esse", 'T' to "te", 'U' to "u", 'V' to "ve", 'W' to "dablio",
+            'X' to "xis", 'Y' to "ipsilon", 'Z' to "ze",
+        )
+
+        /**
+         * Forma falada das siglas de um nome de contato (PHASE_08 4f): "Natan CTF" → "Natan cetefe" — o ASR
+         * escreve "cê tê efe" como "Seteff/Cet/Set". Sigla = 2–5 maiúsculas sem vogal, ou com no máximo uma vogal
+         * num nome que tem minúsculas (evita tratar "MARIA" de um contato todo em maiúsculas como sigla).
+         * null se o nome não tem sigla.
+         */
+        fun spokenAcronyms(displayName: String): String? {
+            val tokens = displayName.trim().split(Regex("\\s+"))
+            val mixedCase = displayName.any { it.isLowerCase() }
+            fun isAcronym(t: String) = t.length in 2..5 && t.all { it in 'A'..'Z' } &&
+                (t.none { it in "AEIOU" } || (mixedCase && t.count { it in "AEIOU" } <= 1))
+            if (tokens.none(::isAcronym)) return null
+            // Junção sem vogal dobrada: "tê" + "efe" → "tefe" (como se fala).
+            fun spell(t: String) = t.map { LETTER_NAMES.getValue(it) }.reduce { acc, l -> if (acc.last() == l.first()) acc + l.drop(1) else acc + l }
+            return tokens.joinToString(" ") { t -> if (isAcronym(t)) spell(t) else t }
+        }
     }
 }

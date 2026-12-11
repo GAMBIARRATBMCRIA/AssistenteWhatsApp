@@ -100,6 +100,40 @@ class RecordingOpsTest {
     @Test fun finishWithoutRecordingFails() = runBlocking {
         assertEquals("not_recording", RecordingOps(FakeA11y(chatTree("Maria")), 300).finish(true).reason)
     }
+
+    // Teste real 2026-12-11: conversa aberta pelo wa.me ainda deslizava; o toque foi em x=2066 (tela de 1080) e nada gravou.
+    @Test fun waitsForTheMicToSettleInsideTheScreenBeforeTheGesture() = runBlocking {
+        val a = SlidingA11y(listOf(micAt(2026), micAt(2026), micAt(1500), micAt(986)))
+        RecordingOps(a, 200, 2_000).start()
+        assertEquals(986, a.held?.bounds?.left)
+    }
+
+    @Test fun micThatNeverSettlesFailsWithoutAnyGesture() = runBlocking {
+        val a = SlidingA11y(listOf(micAt(2026)))
+        val r = RecordingOps(a, 200, 500).start()
+        assertEquals("mic_not_settled", r.reason); assertEquals(OperationStatus.FAILED, r.status); assertEquals(null, a.held)
+    }
+}
+
+private fun micAt(left: Int) = UiNode(null, "View", null, null, false, false, false, false, Bounds(left - 986, 0, left + 94, 2400), listOf(
+    nd("conversation_contact_name", text = "Maria"),
+    nd("entry", text = "Mensagem", edit = true, click = true),
+    UiNode("com.whatsapp:id/voice_note_btn", "View", null, "Mensagem de voz, Botão.", false, false, false, false, Bounds(left, 2140, left + 84, 2224), emptyList()),
+))
+
+/** Telas em sequência (a última se repete) numa tela de 1080×2400; guarda o nó do gesto. */
+private class SlidingA11y(private val frames: List<UiNode>) : br.com.assistentezap.accessibility.A11yGateway {
+    private var i = 0
+    var held: UiNode? = null
+    override fun isConnected() = true
+    override fun snapshot() = frames[minOf(i++, frames.lastIndex)]
+    override fun screenBounds() = Bounds(0, 0, 1080, 2400)
+    override suspend fun holdAndSwipe(node: UiNode, holdMs: Long, dy: Int, swipeMs: Long, dx: Int): Boolean { held = node; return true }
+    override fun click(node: UiNode) = false
+    override fun setText(node: UiNode, text: String) = false
+    override fun scrollBackward(node: UiNode) = false
+    override fun back() = false
+    override fun launchWhatsApp() = false
 }
 
 class RecordingKeysTest {

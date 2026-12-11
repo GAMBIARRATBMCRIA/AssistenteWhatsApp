@@ -62,4 +62,29 @@ class GoldenCorpusTest {
         assertEquals("comandos universais devem passar 100%", 0, universalFail)
         assertTrue("taxa ${"%.1f".format(pct)}% < 90%", pct >= 90.0)
     }
+
+    /** PHASE_07 item 6: nome dito e fora dos contatos vira contato cru (sem candidatos), nunca some. */
+    @Test
+    fun spokenButUnknownNameIsKeptRaw() {
+        val raw = mapOf(
+            "Toca o último áudio do Natan" to "Natan",
+            "Quero ouvir todos os áudios de hoje de Berlã." to "Berlã",
+            "Reproduz o último áudio de Bernã." to "Bernã",
+            "Responde pro Natan que já vou" to "Natan",
+            "Lê as mensagens do Natan" to "Natan",
+            "Toca o áudio que o Natan mandou" to "Natan",
+            "Manda um áudio para o Natan" to "Natan",
+        )
+        for ((text, name) in raw) {
+            val c = interpreter.interpret(text).entities.contact
+            assertEquals(text, name, c?.raw)
+            assertTrue(text, c!!.candidates.isEmpty())
+        }
+        for (text in listOf(
+            "Leia as mensagens para mim", "Toca o áudio de novo", "Lê as mensagens de hoje", "Tem mensagem de alguém?",
+            "Toca o último áudio", "Responde que estou esperando", "Lê as mensagens do grupo", "Verifique minha mensagem.",
+        )) {
+            assertEquals(text, null, interpreter.interpret(text).entities.contact?.takeIf { it.candidates.isEmpty() }?.raw)
+        }
+    }
 }
