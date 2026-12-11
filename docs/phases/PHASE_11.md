@@ -11,7 +11,7 @@ Opcional, ligado pelo usuário: dizer uma palavra de ativação abre a sessão d
   - `CAPTURE_AUDIO_HOTWORD`.
 
   O modelo acústico fica no DSP do fabricante. Ser o assistente padrão não basta (KL-25). Fontes: AOSP [permissões de modelos de voz](https://android.googlesource.com/platform/frameworks/base/+/00d8f1f%5E%21/), [CTS do app de cadastro](https://android.googlesource.com/platform/cts/+/60ced8efc64%5E%21), [CTS do HotwordDetectionService](https://android.googlesource.com/platform/cts/+/2758cc212a2%5E%21).
-- **Palavra de ativação de outro assistente.** "Ok Google" deixa de valer quando este app é o assistente padrão (TD-08). "Oi Bixby, abrir Assistente Zap" talvez funcione no Samsung, pois independe do assistente padrão. Porém é online e do fabricante: a frase de ativação vai para a Samsung, o conteúdo das mensagens não. A verificar no aparelho e a decidir pelo usuário.
+- **Palavra de ativação de outro assistente: descartada.** "Ok Google" deixa de valer quando este app é o assistente padrão (TD-08). As de fabricante (ex.: Bixby) não servem, porque o aparelho nem sempre será do mesmo fabricante (decisão do usuário, 2026-12-11).
 - **O único caminho 100% offline é o próprio app ouvir.** Para gastar pouco, usar uma cascata: VAD (Silero, já no app) → detector pequeno de palavra-chave → sessão completa, com o ASR carregado só depois (TD-18). O microfone fica aberto enquanto a escuta estiver ligada, com indicador de microfone do Android e notificação persistente.
 - **Execução em segundo plano** ([restrições de FGS](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)):
   - O serviço precisa ser FGS do tipo `microphone`. O Android deixa iniciá-lo sem tela visível quando "o serviço é iniciado por um app que fornece o `VoiceInteractionService`", e o app já é o assistente padrão.
@@ -35,7 +35,6 @@ Opcional, ligado pelo usuário: dizer uma palavra de ativação abre a sessão d
 3. **Ao detectar:** bipe/vibração e abre a mesma sessão da tecla lateral. Com a tela bloqueada, segue KL-03: lê e responde por RemoteInput; a automação pede desbloqueio.
 4. **Calibração por usuário, sem treinar rede (TD-16).** O usuário diz a frase 3–5 vezes, e isso ajusta só o limiar de detecção.
 5. **Saúde.** Se o serviço cair (fabricante, bateria), avisar na próxima sessão. Nunca prometer funcionamento ininterrupto (KL-09).
-6. **(Opcional, decisão do usuário) Atalho para o assistente do fabricante:** atividade "Conversar" que abre direto a sessão, para "Oi Bixby, abrir …".
 
 ## Arquivos/módulos
 `service/*` (FGS `microphone`, início pelo contexto do assistente padrão), `voice/asr` (detector, cascata), `ui/` (ligar/desligar, estado), `dialog/` (comandos de voz para ligar/desligar), `AndroidManifest.xml`, docs (TD novo, KL-25/26, PRODUCT §6).
