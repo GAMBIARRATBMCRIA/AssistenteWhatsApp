@@ -1,0 +1,15 @@
+# DEVELOPMENT_ROADMAP.md
+Fases incrementais no mesmo app. Detalhe de cada fase: `phases/PHASE_0X.md`. Estado real: PROJECT_STATE.md.
+
+| Fase | Entrega | Depende de | Principais riscos (KL) | Gate de saída |
+|---|---|---|---|---|
+| 01 Fundação | Projeto Kotlin/Compose, Room, DataStore, logs, services declarados (inativos), onboarding de permissões básico, diagnóstico falado mínimo (Android TTS), rodando em aparelho | — | KL-04 (config. restrita) | Build + execução em aparelho físico; listener/a11y aparecem nas configurações |
+| 02 Voz offline | ASR + TTS Sherpa, benchmark de modelos, NLU com corpus dourado, DialogManager, universais, ativação por assistente padrão, léxico N1, demonstração sem WhatsApp | 01 | KL-05, KL-10, KL-11 | Conversa demonstrativa offline em aparelho; modelos escolhidos e registrados (TD-04/05) |
+| 03 Notificações e chamadas | Listener, parser, `MessageStore`, leitura por voz, anúncio de chamadas | 02 | KL-02, KL-14 | Ler mensagens reais por voz; ligação anunciada |
+| 04 Áudios | Serviço de a11y, abrir conversa, tocar/parar áudio, atalho de volume, recuperação de falhas | 03 | KL-06, KL-07, KL-13 | Tocar e parar áudio por voz em versão(ões) do WhatsApp testada(s) |
+| 05 Responder e enviar áudio | RemoteInput, fallback a11y, gravação nativa (ou plano B), cancelar, evidência | 03, 04 | KL-03, KL-07, KL-08 | Responder texto e enviar áudio com confirmação verificada |
+| 06 Personalização e refinamento | Léxico adaptativo, apelidos, correções, latência, confiabilidade, testes com usuários | 02–05 | KL-09, KL-12 | Metas de PRODUCT §7 em teste real |
+
+Regras: não iniciar fase sem gate da anterior (ou decisão registrada); descobertas que invalidem premissas → atualizar TECHNICAL_DECISIONS.md e KNOWN_LIMITATIONS.md antes de seguir.
+
+Ordem alternativa permitida: **spike antecipado** de KL-07/KL-08 (gravar áudio no WhatsApp por gesto; microfone concorrente) pode ser executado como experimento isolado dentro da Fase 04, pois define o desenho da Fase 05; resultado vai para VALIDATION.md.

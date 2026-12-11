@@ -1,0 +1,26 @@
+# id<TAB>frase falada (referência)<TAB>saída real do nemo-pt-int8 (SM-M556B, 2026-12-11)
+cmd_01	Tem mensagem nova?	Tem mensagem nova
+cmd_02	Lê as mensagens que chegaram.	Lê mensagens que chegaram
+cmd_03	Quero saber o que mandaram.	Quero saber o que mandaram.
+cmd_04	Vê o que chegou.	Vê o que chegou
+cmd_05	Me diz o que Maria falou.	Me diz o que Maria falou.
+cmd_06	Vê se a mainha mandou alguma coisa.	Ve se manhã mandou alguma coisa.
+cmd_07	Lê a última mensagem do João.	Leia a última mensagem de João
+cmd_08	A segunda.	A segunda
+cmd_09	Responde para Maria que estou chegando.	Responha e para aMaria que estou chegando
+cmd_10	Quero ouvir o áudio da Maria.	Quero ouvir o  aaltaa maria
+cmd_11	Toca o último áudio.	Toque o último áudio
+cmd_12	Manda um áudio pra Pedro.	Manda um áudio para Pedro
+cmd_13	Quem está ligando?	Quem tá ligando
+cmd_14	Mainha é Ana.	Mãhã é ana
+cmd_15	Fala mais devagar.	Fala mais devagar
+cmd_16	Pode enviar.	Pode enviar
+cmd_17	Não, cancela isso.	Não, acelo sei
+cmd_18	Repete por favor.	Repede favor.
+cmd_19	Para.	Para
+cmd_20	Ajuda.	Ajuda.
+cmd_21	Lê as mensagens da Ana Paula.	Leia a mensagem Ana Paula
+cmd_22	Escuta o segundo áudio.	Escuta o segundo áudio
+cmd_23	Responde que sim, vou pela manhã.	Responde que sim, vou pela manhã
+cmd_24	Manda um zap pro Carlos dizendo que já saí.	Manda um zabp por Carlos dizendo que eu já saí
+cmd_25	Quantas mensagens eu tenho?	Quantas mensagemu tenho

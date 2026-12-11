@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Assistente Zap</string>
+    <string name="tile_label">Assistente</string>
+    <string name="listener_label">Assistente Zap – leitura de notificações</string>
+    <string name="a11y_label">Assistente Zap – automação do WhatsApp</string>
+    <string name="a11y_description">Permite ao assistente operar o WhatsApp por comandos de voz, como tocar áudios e enviar mensagens para pessoas com deficiência visual. Nada sai do aparelho.</string>
+
+    <string name="channel_service_name">Assistente em execução</string>
+    <string name="service_notification_title">Assistente Zap ativo</string>
+    <string name="service_notification_text">Pronto para ajudar com o WhatsApp.</string>
+
+    <string name="status_title">Status do assistente</string>
+    <string name="status_ok">Liberado</string>
+    <string name="status_pending">Pendente</string>
+    <string name="action_configure">Configurar</string>
+    <string name="action_speak">Falar diagnóstico</string>
+    <string name="action_start_service">Iniciar serviço</string>
+    <string name="action_stop_service">Parar serviço</string>
+    <string name="action_logs">Ver registros</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_clear">Limpar</string>
+    <string name="logs_title">Registros</string>
+
+    <string name="item_microphone">Microfone</string>
+    <string name="item_contacts">Contatos</string>
+    <string name="item_post_notifications">Avisos do aplicativo</string>
+    <string name="item_notification_access">Acesso às notificações</string>
+    <string name="item_accessibility">Serviço de acessibilidade</string>
+    <string name="item_battery">Sem restrição de bateria</string>
+    <string name="item_whatsapp">WhatsApp instalado</string>
+    <string name="service_connected">Conectado</string>
+    <string name="service_disconnected">Desconectado</string>
+    <string name="runtime_listener">Leitor de notificações em execução</string>
+    <string name="runtime_a11y">Acessibilidade em execução</string>
+    <string name="runtime_service">Serviço em primeiro plano</string>
+
+    <string name="diag_all_ok">Tudo liberado.</string>
+    <string name="diag_missing_prefix">Falta liberar:</string>
+</resources>

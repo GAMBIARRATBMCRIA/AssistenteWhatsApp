@@ -1,0 +1,46 @@
+# PHASE_06 — Personalização e refinamento
+Autocontida. Pré-requisito: Fases 02–05 estáveis. Contratos: ARCHITECTURE §5 (Room), §8 (NLU), `LexiconProvider`. Decisões: TD-06, TD-16.
+
+## Objetivo
+Adaptar o assistente ao usuário e elevar confiabilidade, latência e acessibilidade com base em dados de uso e testes reais.
+
+## Contexto
+N1 (dicionário/apelidos) existe desde a Fase 02 de forma básica. Esta fase evolui para N2 (correção contextual) e mede se N3 é necessário (TD-16: não implementar fine-tuning acústico). **Correções explícitas sempre têm prioridade sobre inferências.** Nada aprendido por suposição silenciosa.
+
+## Escopo
+1. **Dicionário adaptativo:** frequência de contatos/expressões (`Phrase`) usada como prior no desempate; decaimento temporal; tela/fala "o que você aprendeu?" e "esquece isso" (controle do usuário).
+2. **Apelidos e correções:** "Mainha é Ana", "não, a Ana"; histórico de ambiguidades resolvidas vira preferência (só após confirmação explícita ≥ 2 vezes ou instrução direta).
+3. **Correção pós-ASR:** tabela `heard→meant` (erros recorrentes), chave fonética, hotwords se o modelo suportar (TD-04); medir ganho no corpus real antes de manter.
+4. **Contexto:** referências ("responde pra ela", "e o outro?"), retomada após interrupção, expiração ajustada por dados.
+5. **Preferências:** confirmar antes de enviar (on/off), anúncio proativo, verbosidade, velocidade, voz; por voz e na UI.
+6. **Latência:** perfilar do fim da fala à resposta; pré-carga de modelos, cache de falas, ajuste de VAD; metas em PRODUCT §7.
+7. **Acessibilidade/UX:** revisão completa com TalkBack e com testes de usuário (MASTER §12.3); sons de feedback; mensagens de erro mais simples; modo "ajuda de terceiro" para reconfigurar.
+8. **Confiabilidade:** suíte de regressão consolidada (NLU golden, dialog, parser, selftest de seletores), tratamento de atualização do WhatsApp (selftest ao iniciar após update; aviso), health check periódico dos serviços com aviso falado.
+9. **Opcionais, só com evidência e decisão registrada:** classificador neural pequeno (TFLite/ONNX) para NLU; KWS Sherpa como wake-word opcional (medir bateria; FGS microphone); preparação Play Store (declaração a11y, política de privacidade).
+
+## Arquivos/módulos
+`personalization/*`, `nlu/*`, `dialog/*`, `voice/*` (ajustes de latência), `ui/` (ajustes), `data/` (migrations Room), `testing/*` docs.
+
+## Critérios de implementação
+- Migrations Room testadas (schema exportado).
+- Qualquer aprendizado é reversível e inspecionável pelo usuário.
+- Nenhuma coleta externa; dados de uso para melhoria ficam locais, sem conteúdo de mensagens.
+- Mudança de NLU exige rodar o corpus dourado completo (regressão).
+
+## Testes
+- JVM: golden NLU ampliado com falas reais coletadas (com consentimento) e anonimizadas; testes de prioridade (explícito > inferido), decaimento, reversão.
+- Migrations Room (instrumentado).
+- Aparelho/usuário: sessões com ≥ 3 pessoas com deficiência visual; roteiro de tarefas (ler, responder, tocar áudio, enviar áudio, ligação); medir tempo, erros, intervenções, percepção de autonomia; teste de 1 semana de uso real no aparelho de teste (bateria, falhas de serviço).
+
+## Critérios de aceitação
+- [ ] Metas de PRODUCT §7 atingidas ou desvios justificados e registrados.
+- [ ] Correção explícita é respeitada em 100% dos casos do teste.
+- [ ] Usuário consegue ver/remover o que foi aprendido.
+- [ ] Sem regressão nas Fases 02–05 (suítes consolidadas passam).
+- [ ] KNOWN_LIMITATIONS e VALIDATION atualizados; decisão sobre N3/neural/KWS/Play registrada.
+
+## Resultado esperado
+Assistente mais adaptado à linguagem e hábitos do usuário, validado com usuários reais.
+
+## Limitações conhecidas
+KL-09, KL-12, KL-05. N3 permanece não implementado (TD-16).

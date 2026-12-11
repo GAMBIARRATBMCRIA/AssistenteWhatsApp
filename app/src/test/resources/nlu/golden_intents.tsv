@@ -1,0 +1,180 @@
+# modo<TAB>fala<TAB>intent<TAB>contatoId<TAB>ordinal<TAB>corpo   ('-' = não verificar/ausente). Modos: IDLE CONF LIST PLAY REC
+# Contatos do teste: 1 Maria, 2 João, 3 Ana (apelido Mainha), 4 Pedro, 5 Carlos, 6 Ana Paula
+IDLE	Tem mensagem nova?	CHECK_NEW	-	-	-
+IDLE	Lê as mensagens que chegaram.	READ_MESSAGES	-	-	-
+IDLE	Quero saber o que mandaram.	CHECK_NEW	-	-	-
+IDLE	Vê o que chegou.	CHECK_NEW	-	-	-
+IDLE	Me diz o que Maria falou.	READ_FROM_CONTACT	1	-	-
+IDLE	Vê se a Mainha mandou alguma coisa.	READ_FROM_CONTACT	3	-	-
+IDLE	O que chegou?	CHECK_NEW	-	-	-
+IDLE	Quero saber o que chegou no WhatsApp.	CHECK_NEW	-	-	-
+IDLE	Quero saber o que chegou no zap.	CHECK_NEW	-	-	-
+IDLE	Quantas mensagens eu tenho?	CHECK_NEW	-	-	-
+IDLE	Tem alguma novidade?	CHECK_NEW	-	-	-
+IDLE	Chegou alguma coisa?	CHECK_NEW	-	-	-
+IDLE	Algum recado novo?	CHECK_NEW	-	-	-
+IDLE	Tem mensagem pendente?	CHECK_NEW	-	-	-
+IDLE	Me diz se tem mensagem nova	CHECK_NEW	-	-	-
+IDLE	Lê minhas mensagens.	READ_MESSAGES	-	-	-
+IDLE	Quero ouvir as mensagens novas.	READ_MESSAGES	-	-	-
+IDLE	Lê as novas.	READ_MESSAGES	-	-	-
+IDLE	Escuta as mensagens que chegaram.	READ_MESSAGES	-	-	-
+IDLE	Pode ler as mensagens?	READ_MESSAGES	-	-	-
+IDLE	Leia as mensagens para mim	READ_MESSAGES	-	-	-
+IDLE	Lê tudo que chegou	READ_MESSAGES	-	-	-
+IDLE	Maria mandou alguma coisa?	READ_FROM_CONTACT	1	-	-
+IDLE	Lê a última mensagem do João.	READ_FROM_CONTACT	2	-1	-
+IDLE	Escuta as mensagens da Maria.	READ_FROM_CONTACT	1	-	-
+IDLE	Lê as mensagens do Pedro	READ_FROM_CONTACT	4	-	-
+IDLE	O que o Carlos falou?	READ_FROM_CONTACT	5	-	-
+IDLE	Tem mensagem da Maria?	READ_FROM_CONTACT	1	-	-
+IDLE	Lê as da Maria	READ_FROM_CONTACT	1	-	-
+IDLE	Pedro mandou mensagem?	READ_FROM_CONTACT	4	-	-
+IDLE	Me conta o que o João escreveu	READ_FROM_CONTACT	2	-	-
+IDLE	Lê as mensagens da Ana Paula	READ_FROM_CONTACT	6	-	-
+IDLE	O que a mainha disse?	READ_FROM_CONTACT	3	-	-
+IDLE	A mainha falou alguma coisa?	READ_FROM_CONTACT	3	-	-
+IDLE	Vê o que o Pedro mandou	READ_FROM_CONTACT	4	-	-
+IDLE	Mostra as mensagens do Carlos	READ_FROM_CONTACT	5	-	-
+IDLE	Lê a última da Maria	READ_FROM_CONTACT	1	-1	-
+IDLE	Quero ouvir o que a Maria mandou	READ_FROM_CONTACT	1	-	-
+LIST	A segunda.	SELECT_ITEM	-	2	-
+LIST	A primeira	SELECT_ITEM	-	1	-
+LIST	O terceiro	SELECT_ITEM	-	3	-
+LIST	A última	SELECT_ITEM	-	-1	-
+LIST	Próxima	SELECT_ITEM	-	0	-
+LIST	Lê a segunda	SELECT_ITEM	-	2	-
+LIST	Número dois	SELECT_ITEM	-	2	-
+LIST	Quero a quarta	SELECT_ITEM	-	4	-
+LIST	Me lê a primeira	SELECT_ITEM	-	1	-
+LIST	Pode ser a segunda	SELECT_ITEM	-	2	-
+IDLE	Responde para Maria que estou chegando.	REPLY_TEXT	1	-	Estou chegando
+IDLE	Responde que sim, vou pela manhã.	REPLY_TEXT	-	-	Sim, vou pela manhã
+IDLE	Responde que estou esperando	REPLY_TEXT	-	-	Estou esperando
+LIST	Responde que estou esperando	REPLY_TEXT	-	-	Estou esperando
+IDLE	Responde pro João que já saí	REPLY_TEXT	2	-	Já saí
+IDLE	Manda um zap pro Carlos dizendo que já saí.	REPLY_TEXT	5	-	Já saí
+IDLE	Avisa a Maria que vou atrasar	REPLY_TEXT	1	-	Vou atrasar
+IDLE	Diz pro Pedro que tá tudo certo	REPLY_TEXT	4	-	Tá tudo certo
+IDLE	Manda mensagem pra Ana dizendo que chego às oito	REPLY_TEXT	3	-	Chego às oito
+IDLE	Responde pra mainha que estou bem	REPLY_TEXT	3	-	Estou bem
+IDLE	Responde sim	REPLY_TEXT	-	-	Sim
+IDLE	Responde pra Maria	REPLY_TEXT	1	-	-
+IDLE	Manda uma mensagem pro João falando que amanhã eu passo aí	REPLY_TEXT	2	-	Amanhã eu passo aí
+IDLE	Escreve pra Maria que já cheguei	REPLY_TEXT	1	-	Já cheguei
+IDLE	Fala pro Carlos que pode vir	REPLY_TEXT	5	-	Pode vir
+IDLE	Responde que ouvi o áudio	REPLY_TEXT	-	-	Ouvi o áudio
+IDLE	Responde a Ana Paula que estou a caminho	REPLY_TEXT	6	-	Estou a caminho
+IDLE	Pode responder que sim	REPLY_TEXT	-	-	Sim
+IDLE	Quero responder a Maria dizendo que obrigado	REPLY_TEXT	1	-	Obrigado
+IDLE	Quero ouvir o áudio da Maria.	PLAY_AUDIO	1	-	-
+IDLE	Reproduz o último áudio.	PLAY_AUDIO	-	-1	-
+IDLE	Toca o último áudio	PLAY_AUDIO	-	-1	-
+IDLE	Escuta o segundo áudio.	PLAY_AUDIO	-	2	-
+IDLE	Ouve o áudio do João	PLAY_AUDIO	2	-	-
+IDLE	Toca o áudio da mainha	PLAY_AUDIO	3	-	-
+IDLE	Quero escutar o áudio do Pedro	PLAY_AUDIO	4	-	-
+IDLE	Reproduz o áudio da Maria	PLAY_AUDIO	1	-	-
+IDLE	Escuta o primeiro áudio da Ana Paula	PLAY_AUDIO	6	1	-
+IDLE	Põe o áudio do Carlos pra tocar	PLAY_AUDIO	5	-	-
+IDLE	O áudio da Maria	PLAY_AUDIO	1	-	-
+IDLE	Ouve o último áudio do João	PLAY_AUDIO	2	-1	-
+LIST	Reproduz elas	READ_MESSAGES	-	-	-
+IDLE	Reproduz as mensagens	READ_MESSAGES	-	-	-
+IDLE	Reproduz a primeira mensagem da Maria	READ_FROM_CONTACT	1	1	-
+IDLE	Toca as mensagens do João	READ_FROM_CONTACT	2	-	-
+IDLE	Reproduz ele	PLAY_AUDIO	-	-	-
+IDLE	Toca esse	PLAY_AUDIO	-	-	-
+IDLE	Reproduz o áudio	PLAY_AUDIO	-	-	-
+IDLE	Mostra a segunda mensagem	SELECT_ITEM	-	2	-
+IDLE	Tem novas mensagens	CHECK_NEW	-	-	-
+IDLE	Responde o que estou esperando.	REPLY_TEXT	-	-	Estou esperando
+IDLE	Para o áudio	STOP_AUDIO	-	-	-
+IDLE	Pausa o áudio	STOP_AUDIO	-	-	-
+IDLE	Interrompe o áudio	STOP_AUDIO	-	-	-
+PLAY	Para	STOP	-	-	-
+PLAY	Pausa	STOP	-	-	-
+IDLE	Manda um áudio pra Pedro.	SEND_AUDIO	4	-	-
+IDLE	Quero mandar um áudio para a Maria	SEND_AUDIO	1	-	-
+IDLE	Grava um áudio pro João	SEND_AUDIO	2	-	-
+IDLE	Envia um áudio pra mainha	SEND_AUDIO	3	-	-
+IDLE	Faz um áudio pro Carlos	SEND_AUDIO	5	-	-
+IDLE	Vou mandar um áudio pra Ana Paula	SEND_AUDIO	6	-	-
+REC	Terminei	FINISH_AUDIO	-	-	-
+REC	Pronto	FINISH_AUDIO	-	-	-
+REC	Pode enviar	FINISH_AUDIO	-	-	-
+REC	Acabei	FINISH_AUDIO	-	-	-
+REC	Envia	FINISH_AUDIO	-	-	-
+REC	Cancela	CANCEL	-	-	-
+IDLE	Quem está ligando?	CALL_INFO	-	-	-
+IDLE	Quem ligou?	CALL_INFO	-	-	-
+IDLE	Teve alguma ligação?	CALL_INFO	-	-	-
+IDLE	Alguém me ligou no zap?	CALL_INFO	-	-	-
+IDLE	Quem está me chamando?	CALL_INFO	-	-	-
+IDLE	Mainha é Ana.	ASSIGN_ALIAS	3	-	-
+IDLE	A mainha é a Ana	ASSIGN_ALIAS	3	-	-
+IDLE	Quando eu falar painho é o Pedro	ASSIGN_ALIAS	4	-	-
+IDLE	Painho significa Carlos	ASSIGN_ALIAS	5	-	-
+IDLE	Meu amor quer dizer Maria	ASSIGN_ALIAS	1	-	-
+IDLE	Fala mais devagar.	SET_PREFERENCE	-	-	-
+IDLE	Fala mais rápido	SET_PREFERENCE	-	-	-
+IDLE	Mais alto	SET_PREFERENCE	-	-	-
+IDLE	Fala mais baixo	SET_PREFERENCE	-	-	-
+IDLE	Aumenta o volume	SET_PREFERENCE	-	-	-
+IDLE	Abaixa o volume	SET_PREFERENCE	-	-	-
+IDLE	Diminui a velocidade	SET_PREFERENCE	-	-	-
+IDLE	Fala devagarzinho	SET_PREFERENCE	-	-	-
+CONF	Sim.	CONFIRM	-	-	-
+CONF	Pode enviar.	CONFIRM	-	-	-
+CONF	Pode mandar	CONFIRM	-	-	-
+CONF	Manda	CONFIRM	-	-	-
+CONF	Isso mesmo	CONFIRM	-	-	-
+CONF	Pode	CONFIRM	-	-	-
+CONF	Confirma	CONFIRM	-	-	-
+CONF	Beleza	CONFIRM	-	-	-
+CONF	Aham	CONFIRM	-	-	-
+CONF	Claro	CONFIRM	-	-	-
+CONF	Com certeza	CONFIRM	-	-	-
+CONF	Sim, pode enviar	CONFIRM	-	-	-
+CONF	Ok	CONFIRM	-	-	-
+CONF	Tá bom	CONFIRM	-	-	-
+CONF	Não.	DENY	-	-	-
+CONF	Não quero	DENY	-	-	-
+CONF	Negativo	DENY	-	-	-
+CONF	De jeito nenhum	DENY	-	-	-
+CONF	Não precisa	DENY	-	-	-
+CONF	Errado	DENY	-	-	-
+CONF	Não é isso	DENY	-	-	-
+IDLE	Cancela.	CANCEL	-	-	-
+IDLE	Cancela isso	CANCEL	-	-	-
+IDLE	Deixa pra lá	CANCEL	-	-	-
+IDLE	Esquece	CANCEL	-	-	-
+IDLE	Desiste	CANCEL	-	-	-
+IDLE	Deixa quieto	CANCEL	-	-	-
+IDLE	Repete	REPEAT	-	-	-
+IDLE	Repete por favor.	REPEAT	-	-	-
+IDLE	De novo	REPEAT	-	-	-
+IDLE	Não entendi	REPEAT	-	-	-
+IDLE	Fala de novo	REPEAT	-	-	-
+IDLE	Pode repetir?	REPEAT	-	-	-
+IDLE	Como?	REPEAT	-	-	-
+IDLE	Volta	BACK	-	-	-
+IDLE	Voltar	BACK	-	-	-
+IDLE	Anterior	BACK	-	-	-
+IDLE	Para.	STOP	-	-	-
+IDLE	Para de falar	STOP	-	-	-
+IDLE	Chega	STOP	-	-	-
+IDLE	Silêncio	STOP	-	-	-
+IDLE	Pare	STOP	-	-	-
+IDLE	Tchau	STOP	-	-	-
+IDLE	Ajuda.	HELP	-	-	-
+IDLE	Me ajuda	HELP	-	-	-
+IDLE	O que eu posso falar?	HELP	-	-	-
+IDLE	Como funciona?	HELP	-	-	-
+IDLE	O que você faz?	HELP	-	-	-
+IDLE	Socorro	HELP	-	-	-
+IDLE	Qual a previsão do tempo?	UNKNOWN	-	-	-
+IDLE	Bom dia	UNKNOWN	-	-	-
+IDLE	Que horas são?	UNKNOWN	-	-	-
+IDLE	Toca uma música	UNKNOWN	-	-	-
+IDLE	Liga pra Maria	UNKNOWN	-	-	-
