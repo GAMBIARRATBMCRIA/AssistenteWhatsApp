@@ -16,7 +16,7 @@ data class Utterance(
 enum class IntentType {
     CHECK_NEW, READ_MESSAGES, READ_FROM_CONTACT, SELECT_ITEM, REPLY_TEXT,
     PLAY_AUDIO, STOP_AUDIO, SEND_AUDIO, FINISH_AUDIO, CALL_INFO,
-    ASSIGN_ALIAS, SET_PREFERENCE,
+    ASSIGN_ALIAS, SET_PREFERENCE, OPEN_CHAT,
     CONFIRM, DENY, CANCEL, REPEAT, BACK, STOP, HELP,
     UNKNOWN,
 }
@@ -36,7 +36,7 @@ data class PreferenceChange(val key: String, val value: String)
 
 data class Entities(
     val contact: ContactRef? = null,
-    /** 1..n; -1 = último; 0 = próximo(a). */
+    /** 1..n a partir do início; 0 = próximo(a); negativos contam do fim: -1 = último, -2 = penúltimo, -3 = antepenúltimo. */
     val ordinal: Int? = null,
     val messageBody: String? = null,
     val scope: MessageScope? = null,

@@ -43,6 +43,9 @@ class A11yWhatsAppGateway(
 
     override suspend fun stopVoice(): OperationResult = audio.stop()
 
+    override suspend fun openChat(contactName: String): OperationResult =
+        opener.open(messages.fromSender(contactName).lastOrNull()?.chatKey, contactName)
+
     override suspend fun reply(chatKey: String?, contactName: String, text: String): OperationResult {
         if (chatKey != null && reply.available(chatKey)) {
             val r = reply.reply(chatKey, text)

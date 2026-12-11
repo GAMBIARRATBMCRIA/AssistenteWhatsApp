@@ -184,6 +184,12 @@ class AppGraph(private val appContext: Context) {
             callInfo = { callTracker.current() },
             isAudioPlaying = { audioOps.playing },
             signal = { haptics.pulse() },
+            healthIssues = {
+                buildList {
+                    if (!demoMode && !statusChecker.isGranted(br.com.assistentezap.ui.StatusKey.ACCESSIBILITY)) add(br.com.assistentezap.dialog.Phrases.HEALTH_A11Y)
+                    if (!demoMode && !statusChecker.isGranted(br.com.assistentezap.ui.StatusKey.NOTIFICATION_ACCESS)) add(br.com.assistentezap.dialog.Phrases.HEALTH_LISTENER)
+                }
+            },
         )
     }
 }

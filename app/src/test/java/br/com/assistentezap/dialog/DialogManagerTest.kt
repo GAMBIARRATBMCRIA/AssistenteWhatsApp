@@ -313,4 +313,26 @@ class DialogManagerTest {
         dm.onRecordingAborted()
         assertEquals(Phrases.RECORD_ABORTED, speech.said.last()); assertEquals(DialogState.Idle, dm.state.value)
     }
+
+    @Test fun openChatSpeaksAndHealthCheckWarnsOncePerSession() = runBlocking {
+        val gw = object : WhatsAppGateway {
+            val opened = ArrayList<String>()
+            override suspend fun openChat(contactName: String): OperationResult { opened += contactName; return OperationResult(OperationStatus.SUCCESS, Evidence.E2, "search") }
+        }
+        val lex = object : LexiconProvider { override fun entries() = listOf(LexiconEntry(1, "Maria")) }
+        val m = ContactMatcher(lex); val speech = FakeSpeech()
+        val events = listOf(RecognizerEvent.Final(br.com.assistentezap.core.Utterance("Abre a conversa da Maria", br.com.assistentezap.core.RecognitionMode.COMMAND, null, 1000, 0)))
+        val rec = object : SpeechRecognizer {
+            var i = 0
+            override fun listen(mode: br.com.assistentezap.core.RecognitionMode) =
+                kotlinx.coroutines.flow.flowOf(events.getOrElse(i++) { RecognizerEvent.Failed(br.com.assistentezap.voice.asr.RecognizerFailure.NO_SPEECH) })
+        }
+        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, rec, FakeStore(emptyList()), gw, FakeAliases(), FakeSettings(),
+            clock = { now }, healthIssues = { listOf(Phrases.HEALTH_A11Y) })
+        dm.runSession()
+        assertEquals(Phrases.HEALTH_A11Y, speech.said.first())
+        assertEquals(listOf("Maria"), gw.opened)
+        assertEquals("Abri a conversa com Maria.", speech.said.last())
+        assertEquals(1, speech.said.count { it == Phrases.HEALTH_A11Y })
+    }
 }

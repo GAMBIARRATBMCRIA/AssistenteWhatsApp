@@ -58,6 +58,7 @@ fun BenchScreen(autoRun: String?, onBack: () -> Unit) {
         when (autoRun) {
             "asr" -> run { bench.runAsr() }
             "tts" -> run { bench.runTts() }
+            "vad" -> run { bench.runVadAblation() }
         }
     }
 

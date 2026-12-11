@@ -27,11 +27,13 @@ object Lexicon {
     val VOL_DOWN = setOf("baixo", "baixa", "abaixa", "diminui", "diminuir", "abaixar")
     val PREF_CONTEXT = setOf("fala", "voz", "volume", "velocidade", "mais", "menos", "aumenta", "diminui", "abaixa", "sobe", "acelera", "mais", "fale")
     val LAST = setOf("ultima", "ultimo", "recente")
+    val OPEN_VERBS = setOf("abre", "abrir", "abra", "entra", "entrar", "entre", "procura", "procurar", "procure", "pesquisa", "pesquisar", "pesquise", "busca", "buscar", "busque", "acha", "achar", "encontra", "encontrar", "encontre")
+    val CHAT_WORDS = setOf("conversa", "contato", "chat", "conversas")
     val NEXT = setOf("proxima", "proximo", "seguinte")
 
     val ORDINALS = mapOf(
         "primeiro" to 1, "primeira" to 1, "segundo" to 2, "segunda" to 2, "terceiro" to 3, "terceira" to 3,
-        "quarto" to 4, "quarta" to 4, "quinto" to 5, "quinta" to 5, "ultimo" to -1, "ultima" to -1,
+        "quarto" to 4, "quarta" to 4, "quinto" to 5, "quinta" to 5, "ultimo" to -1, "ultima" to -1, "penultimo" to -2, "penultima" to -2, "antepenultimo" to -3, "antepenultima" to -3,
         "proximo" to 0, "proxima" to 0,
     )
     val NUMBER_WORDS = mapOf("um" to 1, "uma" to 1, "dois" to 2, "duas" to 2, "tres" to 3, "quatro" to 4, "cinco" to 5)

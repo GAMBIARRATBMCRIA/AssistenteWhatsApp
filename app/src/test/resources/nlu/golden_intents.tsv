@@ -94,6 +94,18 @@ IDLE	Toca o último áudio para mim	PLAY_AUDIO	-100	-1	-
 IDLE	Quero ouvir o áudio de mim mesmo	PLAY_AUDIO	-100	-	-
 IDLE	Trocar o áudio de você	PLAY_AUDIO	-100	-	-
 IDLE	Quais conversas você está vendo	CHECK_NEW	-	-	-
+IDLE	Abre a conversa da Maria	OPEN_CHAT	1	-	-
+IDLE	Procura o contato João	OPEN_CHAT	2	-	-
+IDLE	Entra na conversa do Pedro	OPEN_CHAT	4	-	-
+IDLE	Vai para a conversa de você	OPEN_CHAT	-100	-	-
+IDLE	Pcure por você	OPEN_CHAT	-100	-	-
+IDLE	Abre o chat da mainha	OPEN_CHAT	3	-	-
+IDLE	Responde para Maria que vou procurar o Pedro	REPLY_TEXT	1	-	Vou procurar o Pedro
+IDLE	Procura as mensagens da Maria	READ_FROM_CONTACT	1	-	-
+IDLE	Toca o penúltimo áudio para mim	PLAY_AUDIO	-100	-2	-
+IDLE	Toca o penúltimo áudio da Maria	PLAY_AUDIO	1	-2	-
+IDLE	Envi um áudio para mim.	SEND_AUDIO	-100	-	-
+IDLE	Envie um áudio pro João	SEND_AUDIO	2	-	-
 IDLE	Para o áudio	STOP_AUDIO	-	-	-
 IDLE	Pausa o áudio	STOP_AUDIO	-	-	-
 IDLE	Interrompe o áudio	STOP_AUDIO	-	-	-

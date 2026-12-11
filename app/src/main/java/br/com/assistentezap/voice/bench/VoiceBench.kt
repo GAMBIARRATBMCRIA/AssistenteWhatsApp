@@ -108,6 +108,65 @@ class VoiceBench(private val context: Context, private val log: (String) -> Unit
         save("asr")
     }
 
+    // ---------- Ablação do VAD (hipótese: o corte do início das falas causa erros ao vivo) ----------
+
+    /**
+     * Para cada gravação do corpus decodifica: (A) arquivo inteiro; (B) só o 1º segmento do VAD como no app hoje;
+     * (C) segmento do VAD com margem antes/depois ([preMs]/[postMs]). Mesmo modelo de comando dos Settings.
+     */
+    suspend fun runVadAblation(modelDir: java.io.File = java.io.File(modelsDir, "nemo-pt"), preMs: Int = 400, postMs: Int = 250) = withContext(Dispatchers.Default) {
+        report.clear()
+        val wavs = benchWavs().filter { java.io.File(it.parentFile, it.nameWithoutExtension + ".txt").exists() }
+        val rec = OfflineRecognizer(null, SherpaConfigs.nemoPt(modelDir))
+        val vadPath = java.io.File(modelsDir, "vad/silero_vad.onnx").path
+        fun decode(s: FloatArray): String = rec.createStream().let { st -> st.acceptWaveform(s, 16000); rec.decode(st); rec.getResult(st).text.also { st.release() } }
+        var eA = 0; var eB = 0; var eC = 0; var eD = 0; var n = 0; var cut = 0
+        out("== Ablação VAD (nemo-pt, margem ${preMs}ms/${postMs}ms), ${wavs.size} frases")
+        for (f in wavs) {
+            val ref = java.io.File(f.parentFile, f.nameWithoutExtension + ".txt").readText()
+            val audio = Wav.resample(Wav.read(f), 16000)
+            val vad = com.k2fsa.sherpa.onnx.Vad(null, com.k2fsa.sherpa.onnx.VadModelConfig(
+                sileroVadModelConfig = com.k2fsa.sherpa.onnx.SileroVadModelConfig(model = vadPath, threshold = 0.5f, minSilenceDuration = 0.6f, minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = 12f),
+                sampleRate = 16000, numThreads = 1, provider = "cpu"))
+            var i = 0
+            var seg: com.k2fsa.sherpa.onnx.SpeechSegment? = null
+            while (i + 512 <= audio.size && seg == null) {
+                vad.acceptWaveform(audio.copyOfRange(i, i + 512)); i += 512
+                if (!vad.empty()) { seg = vad.front(); vad.pop() }
+            }
+            if (seg == null) { vad.flush(); if (!vad.empty()) { seg = vad.front(); vad.pop() } }
+            vad.release()
+            val tA = decode(audio)
+            val tB = seg?.let { decode(it.samples) } ?: ""
+            val tC = seg?.let {
+                val s0 = maxOf(0, it.start - preMs * 16); val s1 = minOf(audio.size, it.start + it.samples.size + postMs * 16)
+                decode(audio.copyOfRange(s0, s1))
+            } ?: ""
+            if (seg != null && seg.start > 0) cut++
+            // (D) Endpointing: VAD só detecta início/fim; decodifica o áudio BRUTO contínuo (margem antes, fim após 0,8 s de silêncio).
+            val ep = Endpointer(preMs = preMs, endSilenceMs = 800, tailMs = postMs)
+            val v2 = com.k2fsa.sherpa.onnx.Vad(null, com.k2fsa.sherpa.onnx.VadModelConfig(
+                sileroVadModelConfig = com.k2fsa.sherpa.onnx.SileroVadModelConfig(model = vadPath, threshold = 0.5f, minSilenceDuration = 0.3f, minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = 30f),
+                sampleRate = 16000, numThreads = 1, provider = "cpu"))
+            var j = 0; var range: IntRange? = null
+            while (j + 512 <= audio.size && range == null) {
+                v2.acceptWaveform(audio.copyOfRange(j, j + 512)); j += 512
+                range = ep.onFrame(j, v2.isSpeechDetected())
+            }
+            v2.release()
+            val r = range ?: ep.finish(audio.size)
+            val tD = r?.let { decode(audio.copyOfRange(it.first, minOf(audio.size, it.last))) } ?: ""
+            val a = Wer.errors(ref, tA); val b = Wer.errors(ref, tB); val c = Wer.errors(ref, tC); val dd = Wer.errors(ref, tD)
+            eA += a.first; eB += b.first; eC += c.first; eD += dd.first; n += a.second
+            if (dd.first > a.first) out("  ${f.name}: endpoint pior que inteiro (${dd.first}>${a.first}) → \"$tD\"")
+            if (false) out("  ${f.name}: inteiro=${a.first} vad=${b.first} vad+margem=${c.first} | vad→\"$tB\" | margem→\"$tC\"")
+        }
+        rec.release()
+        fun p(e: Int) = "%.1f".format(100.0 * e / maxOf(n, 1))
+        out("RESUMO ablação: WER inteiro=${p(eA)}% | VAD atual=${p(eB)}% | VAD+margem=${p(eC)}% | endpointing=${p(eD)}% ($n palavras; segmentos com início deslocado: $cut)")
+        save("vad")
+    }
+
     // ---------- TTS ----------
     private val phrases = listOf(
         "Você recebeu três mensagens. Duas de Maria e uma de João.",

@@ -130,8 +130,8 @@ Anúncio proativo de mensagens chegando (sem ativação) é feito por TTS a part
 ## 6. Contratos (nível de especificação, sem código)
 **Tipos em `core`:**
 - `Utterance { text, mode(COMMAND|DICTATION), confidence?: Float, durationMs, startedAt }`
-- `IntentType`: `CHECK_NEW`, `READ_MESSAGES`, `READ_FROM_CONTACT`, `SELECT_ITEM`, `REPLY_TEXT`, `PLAY_AUDIO`, `STOP_AUDIO`, `SEND_AUDIO`, `FINISH_AUDIO`, `CALL_INFO`, `ASSIGN_ALIAS`, `SET_PREFERENCE`, universais (`CONFIRM`, `DENY`, `CANCEL`, `REPEAT`, `BACK`, `STOP`, `HELP`), `UNKNOWN`.
-- `Entities { contact?: ContactRef(raw, candidates[ (contactId, score) ]), ordinal?: Int (1..n, -1 = último, 0 = próximo), messageBody?: String, scope?: RECENT|ALL_UNREAD|LAST, aliasTarget?, preference?(key,value) }`
+- `IntentType` (+ `OPEN_CHAT`, Fase 06): `CHECK_NEW`, `READ_MESSAGES`, `READ_FROM_CONTACT`, `SELECT_ITEM`, `REPLY_TEXT`, `PLAY_AUDIO`, `STOP_AUDIO`, `SEND_AUDIO`, `FINISH_AUDIO`, `CALL_INFO`, `ASSIGN_ALIAS`, `SET_PREFERENCE`, universais (`CONFIRM`, `DENY`, `CANCEL`, `REPEAT`, `BACK`, `STOP`, `HELP`), `UNKNOWN`.
+- `Entities { contact?: ContactRef(raw, candidates[ (contactId, score) ]), ordinal?: Int (1..n; 0 = próximo; negativos contam do fim: -1 último, -2 penúltimo), messageBody?: String, scope?: RECENT|ALL_UNREAD|LAST, aliasTarget?, preference?(key,value) }`
 - `Interpretation { intent, entities, confidence: Float 0..1, alternatives: List<(intent, confidence)>, source: UNIVERSAL|RULES|CONTEXT }`
 - `IncomingMessage { id, chatKey, senderName, isGroup, groupName?, kind(TEXT|VOICE|IMAGE|VIDEO|DOC|OTHER), text?, voiceDurationSec?, postedAt, notifKey?, replyAvailable }`
 - `CallEvent { callerName?, isNumberOnly, app(com.whatsapp|w4b), state(RINGING|ENDED), postedAt }`

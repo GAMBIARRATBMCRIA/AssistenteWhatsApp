@@ -69,6 +69,8 @@ class DialogManager(
     private val callInfo: (() -> br.com.assistentezap.core.CallEvent?)? = null,
     /** Fase 04: há áudio do WhatsApp tocando (STOP também o interrompe). */
     private val isAudioPlaying: () -> Boolean = { false },
+    /** Problemas que impedem funções (ex.: acessibilidade desligada após atualização, KL-23). Falado 1× por sessão. */
+    private val healthIssues: () -> List<String> = { emptyList() },
     /** Sinal tátil de "pode falar" (vibração: não vaza para dentro da gravação como um bipe falado). */
     private val signal: () -> Unit = {},
 ) {
@@ -92,6 +94,7 @@ class DialogManager(
     suspend fun runSession() {
         sessionActive = true
         var silences = 0
+        healthIssues().takeIf { it.isNotEmpty() }?.let { say(it.joinToString(" ")) }
         while (sessionActive) {
             val ev = recognizer.listen(nextListenMode).first { it is RecognizerEvent.Final || it is RecognizerEvent.Failed }
             when (ev) {
@@ -194,6 +197,14 @@ class DialogManager(
             IntentType.SET_PREFERENCE -> preference(i)
             IntentType.CALL_INFO -> say(callInfoPhrase())
             IntentType.PLAY_AUDIO -> playAudio(i)
+            IntentType.OPEN_CHAT -> withContact(i) { c ->
+                val r = gateway.openChat(c.name)
+                when (r.status) {
+                    OperationStatus.SUCCESS -> { selected = c; _state.value = DialogState.Idle; say(Phrases.chatOpened(c.name)); sessionActive = false }
+                    OperationStatus.UNAVAILABLE -> say(if (r.reason == "not_implemented") Phrases.NOT_AVAILABLE_YET else Phrases.A11Y_OFF)
+                    else -> say(Phrases.audioFailure(r.reason))
+                }
+            }
             IntentType.STOP_AUDIO -> {
                 val r = gateway.stopVoice()
                 if (r.status == OperationStatus.UNAVAILABLE) say(Phrases.NOT_AVAILABLE_YET)

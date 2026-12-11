@@ -67,3 +67,9 @@ Spikes pendentes que alimentam decisões (resultado vai aqui + TD/KL corresponde
 - **Incidentes meus (dados no seu chat "Você"):** o 1º experimento enviou sem querer 1 áudio de 10 s (02:13) por causa do bug de temporização; o e2e enviou 1 texto ("teste_fase5_texto") e 1 áudio de 4 s (02:27). Podem ser apagados.
 - **Não verificado:** RemoteInput em notificação real (não havia notificação viva com ação de resposta); envio a outro contato; teclas ↓/↑ durante gravação (teste físico); comando de voz durante gravação; tela bloqueada; limite de 5 min (só JVM); vibração audível/perceptível.
 - Testes JVM novos: `TextOpsTest`, `RecordingOpsTest`, `RecordingKeysTest`, `GatewayReplyTest` (RemoteInput preferido, nunca duplica em UNCONFIRMED, fallback só se ausente/falho), fluxo de áudio no diálogo (confirma destinatário antes de gravar, E1 ≠ "enviado", falha não entra em Recording, watchdog).
+
+## 2026-12-11 · Teste do usuário (fim da Fase 05) + Fase 06 incremento 1
+- Logs e transcrito salvos em `docs/testing/logs/2026-12-11_fase05_teste_usuario.*` (local, fora do versionamento; análise em `logs/README.md`).
+- **Validado pelo usuário (tecla física):** volume ↓ parou áudio do WhatsApp 2× (`AZ.Keys … SUCCESS E2`) → KeyEventHub/parar validado. Abrir conversa via **telefone** (wa.me) validado; via busca idem.
+- **Fase 06 inc. 1 (JVM 195/195 no corpus; instalado):** variantes de ASR "envi/envie"→enviar e "pcure"→procura; ordinais do fim (penúltimo −2, antepenúltimo −3) em NLU e `AudioOps`; intenção **OPEN_CHAT** ("abre a conversa da X", "procura o contato X", "vai para a conversa de você", "procura por você"), bloqueada dentro de respostas; **aviso falado de saúde** ao abrir a sessão (acessibilidade/notificações desligadas, KL-23), 1× por sessão, só com dados reais.
+- **Não verificado em aparelho:** OPEN_CHAT por voz; aviso de saúde (precisa desligar a acessibilidade para ver).

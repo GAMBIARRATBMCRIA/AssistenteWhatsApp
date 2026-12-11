@@ -41,6 +41,7 @@ class RuleBasedInterpreter(private val contacts: ContactMatcher) : IntentInterpr
         preference(t)?.let { return it }
         alias(n)?.let { return it }
         if (t.any { it in Lexicon.CALL }) return rules(IntentType.CALL_INFO, 0.85f)
+        openChat(n)?.let { return it }
 
         val marker = bodyMarkerIndex(t)
         val head = if (marker >= 0) t.subList(0, marker) else t
@@ -57,9 +58,40 @@ class RuleBasedInterpreter(private val contacts: ContactMatcher) : IntentInterpr
 
     /** Variantes de ASR observadas em gravações reais (ex.: "responha", "respondi" → "responde"). */
     private fun fixAsrVariants(n: NormalizedText): NormalizedText =
-        n.copy(tokens = n.tokens.map { if (it.startsWith("respon") && it.length in 7..10 && it != "responde") "responde" else it })
+        n.copy(tokens = n.tokens.map {
+            when {
+                it.startsWith("respon") && it.length in 7..10 && it != "responde" -> "responde"
+                it == "envi" || it == "envie" -> "envia" // "Envi um áudio para mim" (ASR real)
+                it == "pcure" || it == "procuri" -> "procura"
+                else -> it
+            }
+        })
 
     // ---------- regras ----------
+
+    /** "abre a conversa da Maria", "procura o contato João", "vai para a conversa de você" (PHASE_06 item 9). */
+    private fun openChat(n: NormalizedText): Interpretation? {
+        val t = n.tokens
+        val verb = t.indexOfFirst { it in Lexicon.OPEN_VERBS }
+        val vaiPara = t.zipWithNext().indexOfFirst { (a, b) -> a in setOf("vai", "va", "ir") && b == "para" }
+        val start = if (verb >= 0) verb else vaiPara
+        if (start < 0) return null
+        // Nunca dentro de uma resposta ("responde que vou procurar o Pedro").
+        if (t.subList(0, start).any { it in Lexicon.REPLY || it in Lexicon.SAY_VERBS } || t.any { it in Lexicon.REPLY }) return null
+        // Precisa de "conversa/contato" ou de um contato reconhecível; nunca quando há áudio/mensagem a ler.
+        if (t.any { it in Lexicon.AUDIO || it in Lexicon.MSG && it !in Lexicon.CHAT_WORDS }) return null
+        val match = contacts.find(t, start + 1, t.size)
+        val self = match == null && selfRef(t)
+        if (match == null && !self) {
+            if (t.none { it in Lexicon.CHAT_WORDS }) return null
+            // "procura o contato <nome desconhecido>": entrega o trecho cru para o diálogo dizer que não achou
+            val rawStart = (t.indexOfLast { it in Lexicon.CHAT_WORDS } + 1).let { i -> var j = i; while (j < t.size && t[j] in setOf("da", "do", "de", "com", "o", "a", "chamado", "chamada", "nome")) j++; j }
+            if (rawStart >= t.size) return null
+            return Interpretation(IntentType.OPEN_CHAT, Entities(contact = ContactRef(n.original(rawStart, t.size))), 0.6f, source = InterpretationSource.RULES)
+        }
+        val ent = if (self) selfEntities(Entities()) else Entities(contact = ContactRef(n.original(match!!.start, match.end), match.candidates))
+        return Interpretation(IntentType.OPEN_CHAT, ent, 0.85f, source = InterpretationSource.RULES)
+    }
 
     private fun preference(t: List<String>): Interpretation? {
         if (t.size > 6) return null
@@ -122,7 +154,7 @@ class RuleBasedInterpreter(private val contacts: ContactMatcher) : IntentInterpr
 
     private val PLAY_PRONOUNS = setOf("ele", "esse", "isso", "este", "o", "de", "novo", "aqui", "ai", "pode", "por", "favor")
 
-    private val SELF_PREPS = setOf("de", "do", "da", "para", "com", "no", "na", "em")
+    private val SELF_PREPS = setOf("de", "do", "da", "para", "com", "no", "na", "em", "por")
     private val SELF_WORDS = setOf("voce", "mim", "eu")
 
     private val markers = setOf("que", "dizendo", "falando", "escrevendo", "perguntando", "avisando")

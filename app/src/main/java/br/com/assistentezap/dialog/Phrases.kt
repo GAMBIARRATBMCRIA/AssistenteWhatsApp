@@ -26,6 +26,10 @@ object Phrases {
     const val AUDIO_DISCARDED = "Áudio descartado."
     const val RECORD_ABORTED = "Gravação descartada: passou de cinco minutos."
     const val NOT_RECORDING = "Não estou gravando nada."
+    const val HEALTH_A11Y = "Atenção: a acessibilidade do assistente está desligada. Tocar e enviar áudios não vai funcionar."
+    const val HEALTH_LISTENER = "Atenção: o acesso às notificações está desligado. Não consigo ver mensagens novas."
+
+    fun chatOpened(name: String) = if (name == SELF_NAME) "Abri a sua conversa." else "Abri a conversa com $name."
 
     fun askRecord(name: String) =
         if (name == SELF_NAME) "Gravar um áudio para você? Fale após a vibração. Volume baixo envia, volume alto cancela."

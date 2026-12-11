@@ -152,6 +152,15 @@ class AudioOpsTest {
         assertEquals(3, none.log.count { it == "scroll" })
     }
 
+    @Test fun penultimateCountsFromTheEnd() = runBlocking {
+        val a = FakeA11y(Trees.chat("Maria", voice = listOf("Reproduzir mensagem de voz", "Reproduzir mensagem de voz", "Reproduzir mensagem de voz")))
+        val clicked = ArrayList<Int>()
+        a.onClick = { n -> clicked += n.bounds.top; a.screen }
+        AudioOps(a, timeoutMs = 200).play(-2)
+        val tops = br.com.assistentezap.accessibility.NodeFinder.byId(a.screen!!, listOf("control_btn")).map { it.bounds.top }.sorted()
+        assertEquals(listOf(tops[1]), clicked)
+    }
+
     @Test fun clickWithoutVisibleChangeIsOnlyUnconfirmed() = runBlocking {
         val a = FakeA11y(Trees.chat("Maria", voice = listOf("Reproduzir mensagem de voz")))
         val r = AudioOps(a, timeoutMs = 300).play(null)

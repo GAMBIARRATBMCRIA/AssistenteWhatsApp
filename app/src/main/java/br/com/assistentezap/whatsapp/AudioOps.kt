@@ -32,7 +32,7 @@ class AudioOps(
     /** Controles de áudios em reprodução/pausa: rótulo diferente de "Reproduzir…" (rótulo exato não verificado). */
     fun pauseButtons(root: UiNode): List<UiNode> = controls(root).filter { !isPlayLabel(it) && !it.desc.isNullOrBlank() }
 
-    /** [ordinal]: null/-1 = último visível; n ≥ 1 = n-ésimo de cima para baixo. */
+    /** [ordinal]: null/0/-1 = último visível; -2 = penúltimo; n ≥ 1 = n-ésimo de cima para baixo. */
     suspend fun play(ordinal: Int?): OperationResult {
         var root = a11y.snapshot() ?: return fail("whatsapp_not_open")
         if (ScreenDetector.detect(root) != Screen.CHAT) return fail("not_in_chat")
@@ -46,7 +46,8 @@ class AudioOps(
         }
         if (buttons.isEmpty()) return fail("no_voice")
         val target = when {
-            ordinal == null || ordinal <= 0 -> buttons.last()
+            ordinal == null || ordinal == 0 || ordinal == -1 -> buttons.last()
+            ordinal < 0 -> buttons.getOrNull(buttons.size + ordinal) ?: return fail("no_option") // -2 = penúltimo
             else -> buttons.getOrNull(ordinal - 1) ?: return fail("no_option")
         }
         val clickable = target.clickableSelfOrAncestor() ?: return fail("not_clickable")

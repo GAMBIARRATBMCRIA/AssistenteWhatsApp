@@ -13,6 +13,7 @@ class SwitchingGateway(
     override val supportsAudio: Boolean get() = cur().supportsAudio
     override val supportsRecording: Boolean get() = cur().supportsRecording
     override suspend fun reply(chatKey: String?, contactName: String, text: String) = cur().reply(chatKey, contactName, text)
+    override suspend fun openChat(contactName: String) = cur().openChat(contactName)
     override suspend fun playVoice(contactName: String?, ordinal: Int?) = cur().playVoice(contactName, ordinal)
     override suspend fun stopVoice() = cur().stopVoice()
     override suspend fun startRecording(contactName: String) = cur().startRecording(contactName)

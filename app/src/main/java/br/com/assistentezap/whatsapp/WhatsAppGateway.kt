@@ -12,6 +12,7 @@ interface WhatsAppGateway {
     val supportsRecording: Boolean get() = false
 
     suspend fun reply(chatKey: String?, contactName: String, text: String): OperationResult = unavailable()
+    suspend fun openChat(contactName: String): OperationResult = unavailable()
     suspend fun playVoice(contactName: String?, ordinal: Int?): OperationResult = unavailable()
     suspend fun stopVoice(): OperationResult = unavailable()
     suspend fun startRecording(contactName: String): OperationResult = unavailable()
