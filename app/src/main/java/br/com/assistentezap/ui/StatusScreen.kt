@@ -138,6 +138,13 @@ fun StatusScreen(graph: AppGraph, onShowLogs: () -> Unit, onShowBench: () -> Uni
             ) { Text(if (demo) "Modo demonstração: LIGADO (usar notificações reais)" else "Modo demonstração: DESLIGADO (usar dados fictícios)") }
         }
         item {
+            val proactive by graph.settings.proactiveAnnounce.collectAsStateWithLifecycle(initialValue = false)
+            Button(
+                onClick = { graph.appScope.launch { graph.settings.setProactiveAnnounce(!proactive) } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(if (proactive) "Anunciar mensagens ao chegar: LIGADO (desligar)" else "Anunciar mensagens ao chegar: DESLIGADO (ligar)") }
+        }
+        item {
             Button(
                 onClick = onShowChat,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

@@ -17,6 +17,8 @@ class Announcer(
     private val proactive: () -> Boolean,
     private val demoMode: () -> Boolean,
     private val scope: CoroutineScope,
+    /** Espera o toque da notificação terminar (senão a fala o corta); true se houve toque. */
+    private val awaitNotificationSound: suspend () -> Boolean,
 ) {
     private var job: Job? = null
 
@@ -28,13 +30,25 @@ class Announcer(
                     if (demoMode()) return@collect
                     when (e) {
                         is Event.CallRinging -> speech().speak(callPhrase(e.call), SpeechPriority.URGENT)
-                        is Event.MessageArrived -> if (proactive()) speech().speak("Mensagem de ${e.message.senderName}.", SpeechPriority.NORMAL)
+                        is Event.MessageArrived -> if (proactive()) announceMessage(e.message.senderName)
                         else -> Unit
                     }
                 } catch (t: Exception) {
                     Logger.w("Announcer", "falha ao anunciar", t)
                 }
             }
+        }
+    }
+
+    /** Em corrotina própria: a espera pelo toque não pode atrasar o anúncio de uma ligação. */
+    private fun announceMessage(sender: String) = scope.launch {
+        try {
+            val t0 = System.currentTimeMillis()
+            val heard = awaitNotificationSound()
+            Logger.d("Announcer", "toque de notificação=${if (heard) "sim" else "não"} esperou=${System.currentTimeMillis() - t0}ms")
+            speech().speak("Mensagem de $sender.", SpeechPriority.NORMAL)
+        } catch (t: Exception) {
+            Logger.w("Announcer", "falha ao anunciar", t)
         }
     }
 

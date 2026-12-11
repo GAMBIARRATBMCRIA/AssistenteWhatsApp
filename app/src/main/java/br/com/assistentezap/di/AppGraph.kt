@@ -102,7 +102,7 @@ class AppGraph(private val appContext: Context) {
     }
     val messageStore by lazy { SwitchingMessageStore(demoMessages, realMessages) { demoMode } }
     val ingestor by lazy { MessageIngestor(realMessages, eventBus, callTracker, appScope) }
-    val announcer by lazy { Announcer(eventBus, { speech }, { proactive }, { demoMode }, appScope) }
+    val announcer by lazy { Announcer(eventBus, { speech }, { proactive }, { demoMode }, appScope) { playbackMonitor.awaitNotificationSound() } }
 
     /** Chamado pelo listener ao conectar: carrega ajustes em cache e liga o anunciador. */
     private var pipelineStarted = false
