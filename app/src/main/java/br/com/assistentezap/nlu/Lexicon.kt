@@ -16,7 +16,7 @@ object Lexicon {
     val REPLY = setOf("responde", "responder", "responda", "respondo", "resposta", "avisa", "avisar", "retorna")
     val SAY_VERBS = setOf("manda", "mandar", "envia", "enviar", "diz", "dizer", "fala", "falar", "escreve", "escrever", "avisa", "pergunta")
     val AUDIO = setOf("audio", "audios", "voz", "gravacao", "gravacoes", "audiozinho", "vocal")
-    val PLAY = setOf("toca", "tocar", "toque", "reproduz", "reproduzir", "reproduza", "play", "roda", "rodar", "executa", "ouve", "ouvir", "ouca", "escuta", "escutar", "escute")
+    val PLAY = setOf("toca", "tocar", "toque", "troca", "trocar", "reproduz", "reproduzir", "reproduza", "play", "roda", "rodar", "executa", "ouve", "ouvir", "ouca", "escuta", "escutar", "escute")
     val STOP_VERBS = setOf("para", "parar", "pare", "pausa", "pausar", "interrompe", "interromper", "cala", "silencia")
     val SEND_AUDIO_VERBS = setOf("manda", "mandar", "envia", "enviar", "grava", "gravar", "gravo", "faz", "fazer", "mande")
     val CALL = setOf("ligacao", "ligacoes", "ligou", "ligando", "chamada", "chamadas", "telefonou", "chamando")

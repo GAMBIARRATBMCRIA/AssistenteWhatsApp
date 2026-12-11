@@ -26,6 +26,8 @@ object NodeFinder {
         val a = Normalizer.key(shown ?: return false)
         val b = Normalizer.key(wanted)
         if (a.isEmpty() || b.isEmpty()) return false
+        // Conversa consigo mesmo: o WhatsApp mostra "<nome> (Você)".
+        if (b == "voce") return a.endsWith(" voce") || a == "voce"
         if (a == b || a.startsWith("$b ") || b.startsWith("$a ")) return true
         return br.com.assistentezap.nlu.Phonetics.similarity(a, b) >= 0.85f
     }

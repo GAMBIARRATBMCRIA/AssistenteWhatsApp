@@ -115,14 +115,75 @@ class AppGraph(private val appContext: Context) {
         settings.retentionHours.onEach { retentionHours = it }.launchIn(appScope)
         announcer.start()
     }
-    /** Real = ainda nada implementado (Fases 04/05) → UNAVAILABLE; nunca o DemoGateway com dados reais. */
-    val gateway by lazy { br.com.assistentezap.whatsapp.SwitchingGateway(DemoGateway(), br.com.assistentezap.whatsapp.WhatsAppGateway.NOT_YET) { demoMode } }
+    // ---- Fase 04: automação por acessibilidade ----
+    val a11y = br.com.assistentezap.accessibility.A11yBridge()
+    val notificationHandles = br.com.assistentezap.notifications.NotificationHandles()
+    val playbackMonitor by lazy { br.com.assistentezap.audio.PlaybackMonitor(appContext).also { it.start() } }
+    private val phoneLookup by lazy { br.com.assistentezap.personalization.ContactPhoneLookup(appContext) }
+    val chatOpener by lazy {
+        br.com.assistentezap.whatsapp.ChatOpener(
+            a11y,
+            openByNotification = { key -> notificationHandles.open(key) },
+            openByPhone = { name -> phoneLookup.open(name) { i -> a11y.startActivity(i) } },
+            isLocked = { appContext.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked },
+        )
+    }
+    val audioOps by lazy {
+        br.com.assistentezap.whatsapp.AudioOps(a11y, mediaActive = { playbackMonitor.mediaActive.value }).also { startAudioEndWatch(it) }
+    }
+
+    /** Fim do áudio: mídia inativa por 1,5 s depois de ter tocado → avisa (sem falar durante a reprodução). */
+    private fun startAudioEndWatch(ops: br.com.assistentezap.whatsapp.AudioOps) = appScope.launch {
+        var wasActive = false
+        playbackMonitor.mediaActive.collect { active ->
+            if (active) { wasActive = true; return@collect }
+            if (!wasActive || !ops.playing) return@collect
+            kotlinx.coroutines.delay(1_500)
+            if (!playbackMonitor.mediaActive.value && ops.playing) {
+                ops.markEnded(); wasActive = false
+                speech.speak("Fim do áudio.")
+            }
+        }
+    }
+
+    private val remoteInputReplier by lazy { br.com.assistentezap.whatsapp.RemoteInputReplier(appContext, notificationHandles) }
+    private val textOps by lazy { br.com.assistentezap.whatsapp.TextOps(a11y) }
+    val recordingOps by lazy { br.com.assistentezap.whatsapp.RecordingOps(a11y) }
+    val haptics by lazy { br.com.assistentezap.service.Haptics(appContext) }
+
+    val realGateway by lazy {
+        br.com.assistentezap.whatsapp.A11yWhatsAppGateway(
+            chatOpener, audioOps, realMessages, remoteInputReplier, textOps, recordingOps, appScope,
+            onRecordingAborted = { appScope.launch { dialog.onRecordingAborted() } },
+        )
+    }
+
+    /** Demo só com modo demonstração LIGADO; com dados reais nunca o DemoGateway (envio falso). */
+    val gateway by lazy { br.com.assistentezap.whatsapp.SwitchingGateway(DemoGateway(), realGateway) { demoMode } }
+
+    val keyHub by lazy {
+        br.com.assistentezap.accessibility.KeyEventHub(
+            volumeDownIsStop = { audioOps.playing },
+            isRecording = { recordingOps.recording },
+            onRecordSend = { appScope.launch { dialog.finishRecording(send = true) } },
+            onRecordCancel = { appScope.launch { dialog.finishRecording(send = false) } },
+            onStop = { appScope.launch { val r = audioOps.stop(); br.com.assistentezap.diagnostics.Logger.i("Keys", "volume ↓ parou o áudio → ${r.status} ${r.evidence}") } },
+            onActivate = {
+                a11y.startActivity(
+                    android.content.Intent(appContext, br.com.assistentezap.ui.MainActivity::class.java)
+                        .putExtra("chat", true).addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            },
+        )
+    }
 
     val dialog: DialogManager by lazy {
         DialogManager(
             RuleBasedInterpreter(contactMatcher), contactMatcher, lexicon, speech, recognizer,
             messageStore, gateway, personalization, SettingsDialogSettings(settings),
             callInfo = { callTracker.current() },
+            isAudioPlaying = { audioOps.playing },
+            signal = { haptics.pulse() },
         )
     }
 }

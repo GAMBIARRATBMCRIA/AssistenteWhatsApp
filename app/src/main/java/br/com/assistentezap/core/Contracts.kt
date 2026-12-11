@@ -23,7 +23,12 @@ enum class IntentType {
 
 enum class MessageScope { RECENT, ALL_UNREAD, LAST }
 
-data class ContactCandidate(val contactId: Long, val score: Float)
+data class ContactCandidate(val contactId: Long, val score: Float) {
+    companion object {
+        /** Conversa consigo mesmo ("Você" no WhatsApp). */
+        const val SELF_ID = -100L
+    }
+}
 
 data class ContactRef(val raw: String, val candidates: List<ContactCandidate> = emptyList())
 

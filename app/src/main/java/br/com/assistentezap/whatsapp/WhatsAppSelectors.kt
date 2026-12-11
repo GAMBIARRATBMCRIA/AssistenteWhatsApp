@@ -19,11 +19,28 @@ object WhatsAppSelectors {
     val BACK_BUTTON = listOf("whatsapp_toolbar_home")
     /** Não é clicável pela a11y: gravar exige "tocar e segurar" (descrição do próprio botão). */
     val VOICE_NOTE_BUTTON = listOf("voice_note_btn")
-    val SEND_BUTTON = listOf("send") // NÃO VERIFICADO (aparece só com texto digitado)
+    /** VERIFICADO: o botão "Enviar" (ImageButton clicável, id `send`) só existe com texto digitado na caixa `entry`. */
+    val SEND_BUTTON = listOf("send")
+    val MESSAGE_TEXT = listOf("message_text")
+
+    // Gravação de áudio — VERIFICADO (2.26.47.82): segurar `voice_note_btn` (700 ms) e deslizar para cima ≈ 3× a altura
+    // do botão TRAVA a gravação. Segurar só mostra `voice_note_btn_slider`; deslizar para a esquerda cancela.
+    // Gravação travada: Descartar / Pausar / Enviar abaixo.
+    val RECORD_SLIDER = listOf("voice_note_btn_slider")
+    val RECORD_DISCARD = listOf("voice_note_cancel_btn_v2")   // "Descartar mensagem de voz"
+    val RECORD_PAUSE = listOf("voice_note_draft_stop_btn_v2") // "Pausar" (vira rascunho)
+    val RECORD_SEND = listOf("draft_send_v2")                 // "Enviar"
+    const val RECORD_HOLD_MS = 700L
+    const val RECORD_SWIPE_MS = 600L
+    /** Distância de deslize para travar, em múltiplos da altura do botão de voz. */
+    const val RECORD_LOCK_HEIGHTS = 3
     val MESSAGE_LIST = listOf("list")
 
-    // Mensagens de voz — NÃO VERIFICADO (nenhuma conversa com áudio inspecionada ainda)
-    val VOICE_PLAY_DESC = listOf("Reproduzir", "Tocar", "Play")
-    val VOICE_PAUSE_DESC = listOf("Pausar", "Pause")
-    val VOICE_ROW_ID_HINTS = listOf("voice_note", "audio", "ptt")
+    // Mensagens de voz — VERIFICADO (2.26.47.82): linha `conversation_row_voice_note`; botão `control_btn` (ImageButton
+    // clicável) com descrição "Reproduzir mensagem de voz"; bolha `main_layout` com descrição
+    // "<remetente>, mensagem de voz, <N> segundos, <hora>, <estado>"; `audio_seekbar` "... N segundo(s) reproduzidos".
+    // Durante a reprodução o botão passa a "Pausar mensagem de voz" (VERIFICADO); qualquer rótulo que não comece com "Reproduzir" vale como tocando.
+    val VOICE_CONTROL = listOf("control_btn")
+    const val VOICE_PLAY_PREFIX = "Reproduzir mensagem de voz"
+    val VOICE_ROW = listOf("conversation_row_voice_note")
 }

@@ -11,6 +11,12 @@ interface A11yGateway {
     fun back(): Boolean
     /** Abre o WhatsApp (tela principal). */
     fun launchWhatsApp(): Boolean
+
+    /**
+     * Gesto "tocar e segurar" no centro de [node] por [holdMs]; depois, se [dy] != 0, desliza [dy] px na vertical
+     * (negativo = para cima) em [swipeMs] e solta. Posições SEMPRE relativas aos bounds de um nó encontrado (TD-11).
+     */
+    suspend fun holdAndSwipe(node: UiNode, holdMs: Long, dy: Int, swipeMs: Long, dx: Int = 0): Boolean
 }
 
 /** Espera até [predicate] valer sobre a árvore (polling 120 ms; sem `sleep` fixo entre ações). */

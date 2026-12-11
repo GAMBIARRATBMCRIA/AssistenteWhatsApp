@@ -24,13 +24,18 @@ class WhatsAppNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName !in WHATSAPP_PACKAGES) return
         Logger.d("Listener", "posted ${sbn.packageName}")
-        runCatching { graph.ingestor.onPosted(NotificationExtractor.extract(sbn)) }
+        runCatching {
+            val r = graph.ingestor.onPosted(NotificationExtractor.extract(sbn))
+            if (r is ParseResult.Messages) r.list.firstOrNull()?.let { graph.notificationHandles.put(it.chatKey, sbn.notification, sbn.key) }
+            else graph.notificationHandles.changedByKey(sbn.key) // atualização sem mensagem nova também é evidência
+        }
             .onFailure { Logger.e("Listener", "falha ao processar notificação", it) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName !in WHATSAPP_PACKAGES) return
         Logger.d("Listener", "removed ${sbn.packageName}")
+        graph.notificationHandles.changedByKey(sbn.key)
         graph.ingestor.onRemoved(sbn.key)
     }
 

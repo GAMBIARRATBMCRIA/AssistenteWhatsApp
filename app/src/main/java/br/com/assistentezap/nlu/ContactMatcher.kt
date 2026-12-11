@@ -30,7 +30,7 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
         if (s == name) return 1f
         val nTokens = name.split(' ')
         if (sTokens.size < nTokens.size && sTokens.all { it in nTokens }) {
-            return if (nTokens.first() == sTokens.first()) 0.9f else 0.85f
+            return if (nTokens.first() == sTokens.first()) 0.9f else 0.72f // só sobrenome/meio: fraco → vira pergunta se houver 2
         }
         var best = 0f
         if (s.length >= 4 && Phonetics.key(s) == Phonetics.key(name) && Phonetics.key(s).length >= 3) best = 0.8f

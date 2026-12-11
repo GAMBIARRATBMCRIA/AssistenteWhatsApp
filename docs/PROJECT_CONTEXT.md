@@ -34,8 +34,8 @@ nlu/                    Normalizer, Phonetics, Lexicon, UniversalCommands, Conta
 dialog/                 DialogManager, DialogState, ConversationContext, ActionExecutor
 personalization/        Lexicon, Aliases, CorrectionLog
 notifications/          WhatsAppNotificationListener, NotificationParser, MessageStore, CallDetector
-whatsapp/               WhatsAppGateway (interface), RemoteInputReplier, ChatOpener, AudioOps, A11yGateway
-accessibility/          AssistantAccessibilityService, NodeFinder, GestureDispatcher, ScreenDetector, KeyEventHub
+whatsapp/               WhatsAppGateway (+supportsAudio), SwitchingGateway (demo×real), A11yWhatsAppGateway, ChatOpener, AudioOps, WhatsAppSelectors (RemoteInputReplier: Fase 05)
+accessibility/          AssistantAccessibilityService, A11yBridge (impl. de A11yGateway), UiNode, NodeFinder, ScreenDetector, KeyEventHub (GestureDispatcher: Fase 05)
 audio/                  PlaybackMonitor (AudioPlaybackCallback)
 data/                   Room (AppDatabase, DAOs), DataStore (Settings), SecureStore (Keystore)
 service/                AssistantService (foreground), BootReceiver, AssistantVoiceInteraction*

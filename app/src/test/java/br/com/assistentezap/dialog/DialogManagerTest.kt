@@ -55,6 +55,15 @@ private class FakeGateway(var result: OperationResult = OperationResult(Operatio
     override suspend fun reply(chatKey: String?, contactName: String, text: String): OperationResult { sent += contactName to text; return result }
 }
 
+private class RecGateway : WhatsAppGateway {
+    override val supportsRecording = true
+    val calls = ArrayList<String>()
+    var startResult = OperationResult(OperationStatus.SUCCESS, Evidence.E2, "locked")
+    var finishResult = OperationResult(OperationStatus.SUCCESS, Evidence.E2, "sent")
+    override suspend fun startRecording(contactName: String): OperationResult { calls += "start:$contactName"; return startResult }
+    override suspend fun finishRecording(send: Boolean): OperationResult { calls += "finish:$send"; return finishResult }
+}
+
 private class FakeAliases : AliasWriter {
     val saved = ArrayList<Pair<String, Long>>()
     override suspend fun saveAlias(alias: String, contactId: Long) { saved += alias to contactId }
@@ -257,5 +266,51 @@ class DialogManagerTest {
         val r = rig()
         r.run("Reproduz a segunda mensagem da Maria")
         assertEquals(listOf("Maria enviou: Você vai amanhã?"), r.speech.said)
+    }
+
+    private fun recRig(gw: RecGateway = RecGateway()): Triple<DialogManager, FakeSpeech, Pair<RecGateway, IntArray>> {
+        val lex = object : LexiconProvider { override fun entries() = listOf(LexiconEntry(1, "Maria"), LexiconEntry(2, "João")) }
+        val m = ContactMatcher(lex)
+        val speech = FakeSpeech(); val pulses = IntArray(1)
+        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, FakeStore(emptyList()), gw, FakeAliases(), FakeSettings(), clock = { now }, signal = { pulses[0]++ })
+        return Triple(dm, speech, gw to pulses)
+    }
+
+    @Test fun audioFlow_confirmRecipient_thenRecording_thenVolumeSendsOrVoiceCancels() = runBlocking {
+        val (dm, speech, g) = recRig()
+        dm.handleText("Manda um áudio pra Maria")
+        assertEquals("Gravar um áudio para Maria? Fale após a vibração. Volume baixo envia, volume alto cancela.", speech.said.last())
+        assertTrue("não grava antes de confirmar", g.first.calls.isEmpty())
+        dm.handleText("Sim")
+        assertEquals(listOf("start:Maria"), g.first.calls); assertEquals(1, g.second[0]); assertTrue(dm.state.value is DialogState.Recording)
+        val said = speech.said.size
+        dm.finishRecording(send = true)
+        assertEquals(listOf("start:Maria", "finish:true"), g.first.calls)
+        assertEquals("Áudio enviado para Maria.", speech.said.last()); assertEquals(DialogState.Idle, dm.state.value)
+        assertEquals(said + 1, speech.said.size)
+
+        dm.handleText("Manda um áudio pra Maria"); dm.handleText("Sim")
+        dm.handleText("Cancela")
+        assertEquals("finish:false", g.first.calls.last()); assertEquals(Phrases.AUDIO_DISCARDED, speech.said.last())
+    }
+
+    @Test fun audioFlow_declineNeverStarts_andUnconfirmedSendIsHonest() = runBlocking {
+        val (dm, speech, g) = recRig()
+        dm.handleText("Manda um áudio pra João"); dm.handleText("Não")
+        assertTrue(g.first.calls.isEmpty()); assertEquals(DialogState.Idle, dm.state.value)
+        g.first.finishResult = OperationResult(OperationStatus.UNCONFIRMED, Evidence.E1, "clicked")
+        dm.handleText("Manda um áudio pra João"); dm.handleText("Sim"); dm.finishRecording(true)
+        assertEquals(Phrases.AUDIO_UNCONFIRMED, speech.said.last())
+    }
+
+    @Test fun audioFlow_failedStartDoesNotEnterRecording_andWatchdogAbort() = runBlocking {
+        val (dm, speech, g) = recRig()
+        g.first.startResult = OperationResult(OperationStatus.FAILED, Evidence.E0, "locked")
+        dm.handleText("Manda um áudio pra Maria"); dm.handleText("Sim")
+        assertEquals(DialogState.Idle, dm.state.value); assertEquals("Desbloqueie o celular para eu continuar.", speech.said.last())
+        g.first.startResult = OperationResult(OperationStatus.SUCCESS, Evidence.E2, "locked")
+        dm.handleText("Manda um áudio pra Maria"); dm.handleText("Sim")
+        dm.onRecordingAborted()
+        assertEquals(Phrases.RECORD_ABORTED, speech.said.last()); assertEquals(DialogState.Idle, dm.state.value)
     }
 }

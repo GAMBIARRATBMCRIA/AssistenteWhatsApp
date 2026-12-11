@@ -6,6 +6,11 @@ import br.com.assistentezap.core.OperationStatus
 
 /** Único ponto que o `dialog` usa para agir no WhatsApp (ARCHITECTURE §6). Padrões = indisponível até as Fases 04/05. */
 interface WhatsAppGateway {
+    /** true se tocar/parar áudio está implementado (o diálogo avisa antes de tocar, nunca durante). */
+    val supportsAudio: Boolean get() = false
+    /** true se gravar/enviar áudio está implementado. */
+    val supportsRecording: Boolean get() = false
+
     suspend fun reply(chatKey: String?, contactName: String, text: String): OperationResult = unavailable()
     suspend fun playVoice(contactName: String?, ordinal: Int?): OperationResult = unavailable()
     suspend fun stopVoice(): OperationResult = unavailable()

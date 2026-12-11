@@ -10,6 +10,8 @@ class SwitchingGateway(
     private val isDemo: () -> Boolean,
 ) : WhatsAppGateway {
     private fun cur() = if (isDemo()) demo else real
+    override val supportsAudio: Boolean get() = cur().supportsAudio
+    override val supportsRecording: Boolean get() = cur().supportsRecording
     override suspend fun reply(chatKey: String?, contactName: String, text: String) = cur().reply(chatKey, contactName, text)
     override suspend fun playVoice(contactName: String?, ordinal: Int?) = cur().playVoice(contactName, ordinal)
     override suspend fun stopVoice() = cur().stopVoice()

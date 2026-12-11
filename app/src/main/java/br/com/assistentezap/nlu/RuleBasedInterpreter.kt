@@ -118,9 +118,12 @@ class RuleBasedInterpreter(private val contacts: ContactMatcher) : IntentInterpr
     }
 
     /** Verbos que só fazem sentido para áudio (sem "ouve"/"escuta", que também servem para ler mensagens). */
-    private val PLAY_ONLY = setOf("toca", "tocar", "toque", "reproduz", "reproduzir", "reproduza", "play", "produz")
+    private val PLAY_ONLY = setOf("toca", "tocar", "toque", "troca", "trocar", "reproduz", "reproduzir", "reproduza", "play", "produz")
 
     private val PLAY_PRONOUNS = setOf("ele", "esse", "isso", "este", "o", "de", "novo", "aqui", "ai", "pode", "por", "favor")
+
+    private val SELF_PREPS = setOf("de", "do", "da", "para", "com", "no", "na", "em")
+    private val SELF_WORDS = setOf("voce", "mim", "eu")
 
     private val markers = setOf("que", "dizendo", "falando", "escrevendo", "perguntando", "avisando")
     private val notBeforeMarker = setOf("o", "quem", "qual", "quanto", "quantas", "quantos", "ja")
@@ -184,14 +187,24 @@ class RuleBasedInterpreter(private val contacts: ContactMatcher) : IntentInterpr
         return null
     }
 
+    /** "de você", "para mim", "mim mesmo": a conversa do próprio usuário. */
+    private fun selfRef(t: List<String>): Boolean =
+        t.zipWithNext().any { (a, b) -> a in SELF_PREPS && b in SELF_WORDS } || ("mim" in t) || ("mesmo" in t && "eu" in t) ||
+            t.zipWithNext().any { (a, b) -> a == "meu" && b in setOf("proprio", "numero") }
+
+    private fun selfEntities(base: Entities) = base.copy(
+        contact = ContactRef("você", listOf(br.com.assistentezap.core.ContactCandidate(br.com.assistentezap.core.ContactCandidate.SELF_ID, 1f))),
+    )
+
     private fun audio(t: List<String>): Interpretation? {
         val match = contacts.find(t)
         val ord = ordinal(t)
         val scope = if (t.any { it in Lexicon.LAST }) MessageScope.LAST else null
-        val ent = Entities(
+        val ent0 = Entities(
             contact = match?.let { ContactRef(t.subList(it.start, it.end).joinToString(" "), it.candidates) },
             ordinal = ord ?: if (scope == MessageScope.LAST) -1 else null, scope = scope,
         )
+        val ent = if (match == null && selfRef(t)) selfEntities(ent0) else ent0
         val stop = t.withIndex().any { (i, w) ->
             w in Lexicon.STOP_VERBS && (w != "para" || (i == 0 && t.getOrNull(1) in setOf("o", "a", "de", "com", "tudo", "isso")))
         }

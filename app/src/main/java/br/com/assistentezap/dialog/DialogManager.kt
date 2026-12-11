@@ -43,6 +43,8 @@ sealed interface DialogState {
     data class AwaitingRecipient(val body: String) : DialogState
     data class AwaitingChoice(val options: List<ResolvedContact>, val original: Interpretation, val tries: Int = 0) : DialogState
     data class AwaitingMore(val remaining: List<IncomingMessage>) : DialogState
+    data class AwaitingRecordStart(val contact: ResolvedContact) : DialogState
+    data class Recording(val contact: ResolvedContact) : DialogState
 }
 
 data class TranscriptLine(val fromUser: Boolean, val text: String)
@@ -65,6 +67,10 @@ class DialogManager(
     private val ttlMs: Long = 120_000,
     /** Fase 03: ligação atual/recente (null = recurso ausente → "ainda não consigo ver ligações"). */
     private val callInfo: (() -> br.com.assistentezap.core.CallEvent?)? = null,
+    /** Fase 04: há áudio do WhatsApp tocando (STOP também o interrompe). */
+    private val isAudioPlaying: () -> Boolean = { false },
+    /** Sinal tátil de "pode falar" (vibração: não vaza para dentro da gravação como um bipe falado). */
+    private val signal: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<DialogState>(DialogState.Idle)
     val state: StateFlow<DialogState> = _state.asStateFlow()
@@ -140,8 +146,9 @@ class DialogManager(
     }
 
     private fun interpretationContext(): InterpretationContext = when (val s = _state.value) {
-        is DialogState.AwaitingConfirmation, is DialogState.AwaitingMore -> InterpretationContext(DialogMode.AWAITING_CONFIRMATION)
+        is DialogState.AwaitingConfirmation, is DialogState.AwaitingMore, is DialogState.AwaitingRecordStart -> InterpretationContext(DialogMode.AWAITING_CONFIRMATION)
         is DialogState.Listing -> InterpretationContext(DialogMode.LISTING, s.groups.size)
+        is DialogState.Recording -> InterpretationContext(DialogMode.RECORDING)
         else -> InterpretationContext(DialogMode.IDLE, lastGroups.size)
     }
 
@@ -160,8 +167,11 @@ class DialogManager(
         if (i.intent == IntentType.UNKNOWN) { onUnknown(); return }
         unknownStreak = 0
         when (i.intent) {
-            IntentType.STOP -> { speech.stop(); _state.value = DialogState.Idle; sessionActive = false }
-            IntentType.CANCEL -> {
+            IntentType.STOP -> {
+                speech.stop(); _state.value = DialogState.Idle; sessionActive = false
+                if (isAudioPlaying()) gateway.stopVoice()
+            }
+            IntentType.CANCEL -> if (_state.value is DialogState.Recording) finishRecording(send = false) else {
                 val had = _state.value != DialogState.Idle
                 _state.value = DialogState.Idle
                 say(if (had) Phrases.CANCELLED else Phrases.OK)
@@ -183,10 +193,14 @@ class DialogManager(
             IntentType.ASSIGN_ALIAS -> assignAlias(i)
             IntentType.SET_PREFERENCE -> preference(i)
             IntentType.CALL_INFO -> say(callInfoPhrase())
-            IntentType.PLAY_AUDIO -> { val r = gateway.playVoice(i.entities.contact?.raw, i.entities.ordinal); sayResult(r, Phrases.OK) }
-            IntentType.STOP_AUDIO -> sayResult(gateway.stopVoice(), Phrases.OK)
-            IntentType.SEND_AUDIO -> withContact(i) { sayResult(gateway.startRecording(it.name), Phrases.OK) }
-            IntentType.FINISH_AUDIO -> sayResult(gateway.finishRecording(true), Phrases.OK)
+            IntentType.PLAY_AUDIO -> playAudio(i)
+            IntentType.STOP_AUDIO -> {
+                val r = gateway.stopVoice()
+                if (r.status == OperationStatus.UNAVAILABLE) say(Phrases.NOT_AVAILABLE_YET)
+                else if (r.status == OperationStatus.FAILED) say(Phrases.audioFailure(r.reason)) else say(Phrases.OK)
+            }
+            IntentType.SEND_AUDIO -> withContact(i) { askRecord(it) }
+            IntentType.FINISH_AUDIO -> if (_state.value is DialogState.Recording) finishRecording(send = true) else say(Phrases.NOT_RECORDING)
             IntentType.UNKNOWN -> onUnknown()
         }
     }
@@ -197,6 +211,67 @@ class DialogManager(
         val who = c.callerName?.let { "de $it" } ?: "de número não identificado"
         return if (c.state == br.com.assistentezap.core.CallState.RINGING) "Está tocando uma ligação $who." else "A última ligação foi $who."
     }
+
+    /**
+     * Avisa ANTES de tocar (falar durante a reprodução tiraria o foco de áudio do WhatsApp) e encerra a sessão:
+     * com o WhatsApp em primeiro plano o microfone do app não escuta (KL-06/09). Parar: volume ↓ ou reativar e dizer "para".
+     */
+    private suspend fun playAudio(i: Interpretation) {
+        val ref = i.entities.contact
+        val name: String? = if (ref == null) selected?.name else when (val r = resolve(ref)) {
+            is Resolution.One -> r.c.name
+            is Resolution.Ambiguous -> { askChoice(listOf(r.a, r.b), i); return }
+            is Resolution.NotFound -> { say(Phrases.CONTACT_NOT_FOUND); return }
+        }
+        if (!gateway.supportsAudio) { say(Phrases.NOT_AVAILABLE_YET); return }
+        say(Phrases.willPlay(name))
+        val r = gateway.playVoice(name, i.entities.ordinal)
+        when (r.status) {
+            OperationStatus.SUCCESS, OperationStatus.UNCONFIRMED -> { _state.value = DialogState.Idle; sessionActive = false }
+            OperationStatus.UNAVAILABLE -> say(Phrases.A11Y_OFF)
+            OperationStatus.FAILED -> say(Phrases.audioFailure(r.reason))
+        }
+    }
+
+    // ---------- gravação de áudio (Fase 05) ----------
+
+    private suspend fun askRecord(c: ResolvedContact) {
+        if (!gateway.supportsRecording) { say(Phrases.NOT_AVAILABLE_YET); return }
+        _state.value = DialogState.AwaitingRecordStart(c)
+        say(Phrases.askRecord(c.name))
+    }
+
+    private suspend fun startRecording(c: ResolvedContact) {
+        val r = gateway.startRecording(c.name)
+        if (r.status == OperationStatus.SUCCESS) {
+            _state.value = DialogState.Recording(c)
+            sessionActive = false // nada é falado durante a gravação; envio/cancelamento por teclas de volume (KL-08)
+            signal()
+        } else {
+            _state.value = DialogState.Idle
+            say(if (r.status == OperationStatus.UNAVAILABLE) Phrases.A11Y_OFF else Phrases.audioFailure(r.reason))
+        }
+    }
+
+    /** send=true envia; false descarta. Chamável por voz ou pelas teclas de volume. */
+    suspend fun finishRecording(send: Boolean) {
+        val s = _state.value as? DialogState.Recording ?: run { say(Phrases.NOT_RECORDING); return }
+        val r = gateway.finishRecording(send)
+        _state.value = DialogState.Idle
+        when {
+            !send && r.status != OperationStatus.FAILED -> say(Phrases.AUDIO_DISCARDED)
+            r.status == OperationStatus.SUCCESS && r.evidence >= Evidence.E2 -> say(Phrases.audioSent(s.contact.name))
+            r.status == OperationStatus.SUCCESS || r.status == OperationStatus.UNCONFIRMED -> say(Phrases.AUDIO_UNCONFIRMED)
+            else -> say(Phrases.audioFailure(r.reason))
+        }
+    }
+
+    /** O gateway descartou a gravação (limite de tempo). */
+    suspend fun onRecordingAborted() {
+        if (_state.value is DialogState.Recording) { _state.value = DialogState.Idle; say(Phrases.RECORD_ABORTED) }
+    }
+
+    val isRecording: Boolean get() = _state.value is DialogState.Recording
 
     private suspend fun sayResult(r: OperationResult, ok: String) {
         say(if (r.status == OperationStatus.UNAVAILABLE) Phrases.NOT_AVAILABLE_YET else if (r.status == OperationStatus.FAILED) Phrases.SEND_FAILED else ok)
@@ -217,6 +292,8 @@ class DialogManager(
         when (val s = _state.value) {
             is DialogState.AwaitingConfirmation -> send(s.draft)
             is DialogState.AwaitingMore -> readMessages(s.remaining)
+            is DialogState.AwaitingRecordStart -> startRecording(s.contact)
+            is DialogState.Recording -> finishRecording(send = true)
             is DialogState.AwaitingChoice -> say("Qual deles?")
             else -> say(Phrases.NOTHING_TO_CONFIRM)
         }
@@ -226,6 +303,8 @@ class DialogManager(
         when (val s = _state.value) {
             is DialogState.AwaitingConfirmation -> { _state.value = DialogState.AwaitingBody(s.draft.contact); say("Tudo bem. ${Phrases.WHAT_TO_SAY}") }
             is DialogState.AwaitingMore -> { _state.value = DialogState.Idle; say(Phrases.OK) }
+            is DialogState.AwaitingRecordStart -> { _state.value = DialogState.Idle; say(Phrases.CANCELLED) }
+            is DialogState.Recording -> finishRecording(send = false)
             else -> say("Ok.")
         }
     }
@@ -385,7 +464,8 @@ class DialogManager(
         data class NotFound(val raw: String) : Resolution
     }
 
-    private fun nameOf(id: Long): String? = lexicon.entries().firstOrNull { it.contactId == id }?.displayName
+    private fun nameOf(id: Long): String? =
+        if (id == ContactCandidate.SELF_ID) Phrases.SELF_NAME else lexicon.entries().firstOrNull { it.contactId == id }?.displayName
 
     private fun resolve(ref: ContactRef): Resolution {
         val cands = ref.candidates.filter { it.score >= MIN_CONTACT_SCORE }

@@ -53,7 +53,7 @@ Desenvolvimento/uso pessoal por instalação direta; Play Store só após Fase 0
 ## TD-16 Personalização acústica (N3) — VIGENTE (não implementar)
 Fine-tuning no aparelho: inviável com confiabilidade. Substituto: correção fonética pós-ASR + hotwords se o modelo (transducer) suportar. Reabrir só com evidência de necessidade (erro de ASR persistente após N1/N2).
 
-## TD-17 Envio de áudio: botão nativo vs. arquivo compartilhado — PENDENTE-VALIDAÇÃO (Fase 05)
+## TD-17 Envio de áudio: botão nativo vs. arquivo compartilhado — VIGENTE: botão nativo (validado no aparelho em 2026-12-11; plano B dispensado)
 MASTER decide botão nativo. Plano B: gravar com `MediaRecorder` (Opus/AAC) e compartilhar via `ACTION_SEND` ao WhatsApp (envia como arquivo de áudio, não como "mensagem de voz" — comportamento a confirmar). Aciona-se o plano B apenas se a automação do botão nativo falhar nos critérios da Fase 05. Registrar resultado aqui.
 
 ## TD-18 Residência de modelos em memória — VIGENTE

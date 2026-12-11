@@ -89,6 +89,11 @@ IDLE	Reproduz o áudio	PLAY_AUDIO	-	-	-
 IDLE	Mostra a segunda mensagem	SELECT_ITEM	-	2	-
 IDLE	Tem novas mensagens	CHECK_NEW	-	-	-
 IDLE	Responde o que estou esperando.	REPLY_TEXT	-	-	Estou esperando
+IDLE	Toca o áudio de você	PLAY_AUDIO	-100	-	-
+IDLE	Toca o último áudio para mim	PLAY_AUDIO	-100	-1	-
+IDLE	Quero ouvir o áudio de mim mesmo	PLAY_AUDIO	-100	-	-
+IDLE	Trocar o áudio de você	PLAY_AUDIO	-100	-	-
+IDLE	Quais conversas você está vendo	CHECK_NEW	-	-	-
 IDLE	Para o áudio	STOP_AUDIO	-	-	-
 IDLE	Pausa o áudio	STOP_AUDIO	-	-	-
 IDLE	Interrompe o áudio	STOP_AUDIO	-	-	-

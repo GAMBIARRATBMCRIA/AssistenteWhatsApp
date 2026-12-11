@@ -18,7 +18,7 @@ class MessageIngestor(
 ) {
     private val seen = HashSet<String>()
 
-    fun onPosted(raw: RawNotification) {
+    fun onPosted(raw: RawNotification): ParseResult {
         val r = NotificationParser.parse(raw)
         Logger.d("Shape", NotificationShape.describe(raw) + " → " + when (r) {
             is ParseResult.Messages -> "msgs:" + r.list.joinToString(",") { it.kind.name + (if (it.isGroup) "/g" else "") }
@@ -28,7 +28,7 @@ class MessageIngestor(
         when (r) {
             is ParseResult.Messages -> {
                 val fresh = synchronized(seen) { r.list.filter { seen.add(it.id) } }
-                if (fresh.isEmpty()) return
+                if (fresh.isEmpty()) return r
                 scope.launch {
                     runCatching { sink.ingest(fresh) }.onFailure { Logger.e("Ingest", "falha ao gravar mensagens", it) }
                     fresh.forEach { bus.publish(Event.MessageArrived(it)) }
@@ -41,6 +41,7 @@ class MessageIngestor(
             }
             is ParseResult.Ignored -> Logger.d("Ingest", "ignorada: ${r.reason}")
         }
+        return r
     }
 
     fun onRemoved(key: String) {

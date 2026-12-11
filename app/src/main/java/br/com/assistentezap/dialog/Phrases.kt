@@ -22,6 +22,37 @@ object Phrases {
     const val SEND_FAILED = "Não consegui enviar. Quer tentar de novo?"
     const val BYE = "Até logo."
     const val NO_CALL = "Nenhuma ligação agora."
+    const val AUDIO_UNCONFIRMED = "Enviei o áudio, mas não consegui confirmar."
+    const val AUDIO_DISCARDED = "Áudio descartado."
+    const val RECORD_ABORTED = "Gravação descartada: passou de cinco minutos."
+    const val NOT_RECORDING = "Não estou gravando nada."
+
+    fun askRecord(name: String) =
+        if (name == SELF_NAME) "Gravar um áudio para você? Fale após a vibração. Volume baixo envia, volume alto cancela."
+        else "Gravar um áudio para $name? Fale após a vibração. Volume baixo envia, volume alto cancela."
+
+    fun audioSent(name: String) = if (name == SELF_NAME) "Áudio enviado para você." else "Áudio enviado para $name."
+    const val A11Y_OFF = "Preciso que o serviço de acessibilidade do assistente esteja ligado."
+
+    /** Nome usado para a conversa do próprio usuário (no WhatsApp aparece como "<nome> (Você)"). */
+    const val SELF_NAME = "Você"
+
+    fun willPlay(name: String?) = if (name == SELF_NAME) "Vou tocar o seu áudio. Aperte volume para baixo para parar." else willPlayOf(name)
+
+    private fun willPlayOf(name: String?) = if (name != null) "Vou tocar o áudio de $name. Aperte volume para baixo para parar." else "Vou tocar o áudio. Aperte volume para baixo para parar."
+
+    fun audioFailure(reason: String?) = when (reason) {
+        "locked" -> "Desbloqueie o celular para eu continuar."
+        "no_voice" -> "Não achei áudio nessa conversa."
+        "whatsapp_not_open", "not_in_chat" -> "Diga de quem é o áudio, por exemplo: toca o último áudio da Maria."
+        "no_option" -> "Não tem esse áudio."
+        "not_found", "not_opened" -> "Não consegui abrir a conversa."
+        "not_playing" -> "Nenhum áudio tocando."
+        "not_locked", "gesture", "no_mic_button" -> "Não consegui começar a gravar."
+        "sent_unintentionally" -> "O áudio foi enviado antes da hora. Verifique a conversa."
+        "no_button", "click", "not_recording" -> "Não consegui concluir a gravação."
+        else -> "Não consegui tocar o áudio."
+    }
     const val CALLS_UNAVAILABLE = "Ainda não consigo ver ligações."
     const val READ_MORE = "Quer ouvir as outras?"
     const val HELP_IDLE = "Você pode dizer: tem mensagem nova, lê as mensagens da Maria, ou responde que estou chegando."
