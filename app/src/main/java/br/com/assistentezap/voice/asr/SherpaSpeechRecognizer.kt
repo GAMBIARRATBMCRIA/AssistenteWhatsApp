@@ -22,11 +22,12 @@ class SherpaSpeechRecognizer(
 
     private class Stop : RuntimeException() { override fun fillInStackTrace(): Throwable = this }
 
-    private data class Params(val minSilence: Float, val maxSpeech: Float, val noSpeechTimeoutMs: Long, val maxListenMs: Long)
+    /** endSilenceMs: silêncio que encerra a fala (antes: VAD com 0,6 s recortava sílabas e partia frases; ver Endpointer). */
+    private data class Params(val endSilenceMs: Int, val noSpeechTimeoutMs: Long, val maxListenMs: Long)
 
     private fun params(mode: RecognitionMode) = when (mode) {
-        RecognitionMode.COMMAND -> Params(minSilence = 0.6f, maxSpeech = 12f, noSpeechTimeoutMs = 8_000, maxListenMs = 15_000)
-        RecognitionMode.DICTATION -> Params(minSilence = 1.0f, maxSpeech = 28f, noSpeechTimeoutMs = 10_000, maxListenMs = 60_000)
+        RecognitionMode.COMMAND -> Params(endSilenceMs = 800, noSpeechTimeoutMs = 8_000, maxListenMs = 15_000)
+        RecognitionMode.DICTATION -> Params(endSilenceMs = 1_200, noSpeechTimeoutMs = 10_000, maxListenMs = 60_000)
     }
 
     override fun listen(mode: RecognitionMode): Flow<RecognizerEvent> = flow {
@@ -36,34 +37,38 @@ class SherpaSpeechRecognizer(
         val rec = pool.get(modelId)
         if (rec == null) { emit(RecognizerEvent.Failed(RecognizerFailure.NO_MODEL)); return@flow }
         val p = params(mode)
+        // VAD só para saber SE há fala (janela curta); o áudio decodificado é o bruto contínuo (Endpointer).
         val vad = Vad(
             null,
             VadModelConfig(
                 sileroVadModelConfig = SileroVadModelConfig(
-                    model = vadFile.path, threshold = 0.5f, minSilenceDuration = p.minSilence,
-                    minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = p.maxSpeech,
+                    model = vadFile.path, threshold = 0.5f, minSilenceDuration = 0.3f,
+                    minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = 30f,
                 ),
                 sampleRate = AudioCapture.RATE, numThreads = 1, provider = "cpu",
             ),
         )
+        val ep = Endpointer(preMs = 400, endSilenceMs = p.endSilenceMs, tailMs = 250, maxSpeechMs = p.maxListenMs.toInt())
+        val raw = FloatArray(((p.maxListenMs + 2_000) * AudioCapture.RATE / 1000).toInt())
+        var total = 0
         emit(RecognizerEvent.Listening)
         val t0 = System.currentTimeMillis()
-        var started = false
         var startedAt = 0L
         try {
             capture.frames().collect { frame ->
+                val n = minOf(frame.size, raw.size - total)
+                System.arraycopy(frame, 0, raw, total, n); total += n
                 vad.acceptWaveform(frame)
                 val now = System.currentTimeMillis()
-                if (!started && vad.isSpeechDetected()) { started = true; startedAt = now; emit(RecognizerEvent.SpeechStarted) }
-                val timedOutSpeaking = started && now - t0 > p.maxListenMs
-                if (timedOutSpeaking) vad.flush()
-                if (!vad.empty()) {
-                    val seg = vad.front().samples
-                    vad.pop()
+                val wasStarted = ep.started
+                val range = ep.onFrame(total, vad.isSpeechDetected()) ?: if (total >= raw.size) ep.finish(total) else null
+                if (!wasStarted && ep.started) { startedAt = now; emit(RecognizerEvent.SpeechStarted) }
+                if (range != null) {
+                    val seg = raw.copyOfRange(range.first, minOf(total, range.last))
                     emit(decode(modelId, seg, mode, startedAt.takeIf { it > 0 } ?: now))
                     throw Stop()
                 }
-                if (!started && now - t0 > p.noSpeechTimeoutMs) {
+                if (!ep.started && now - t0 > p.noSpeechTimeoutMs) {
                     emit(RecognizerEvent.Failed(RecognizerFailure.NO_SPEECH))
                     throw Stop()
                 }

@@ -73,3 +73,10 @@ Spikes pendentes que alimentam decisões (resultado vai aqui + TD/KL corresponde
 - **Validado pelo usuário (tecla física):** volume ↓ parou áudio do WhatsApp 2× (`AZ.Keys … SUCCESS E2`) → KeyEventHub/parar validado. Abrir conversa via **telefone** (wa.me) validado; via busca idem.
 - **Fase 06 inc. 1 (JVM 195/195 no corpus; instalado):** variantes de ASR "envi/envie"→enviar e "pcure"→procura; ordinais do fim (penúltimo −2, antepenúltimo −3) em NLU e `AudioOps`; intenção **OPEN_CHAT** ("abre a conversa da X", "procura o contato X", "vai para a conversa de você", "procura por você"), bloqueada dentro de respostas; **aviso falado de saúde** ao abrir a sessão (acessibilidade/notificações desligadas, KL-23), 1× por sessão, só com dados reais.
 - **Não verificado em aparelho:** OPEN_CHAT por voz; aviso de saúde (precisa desligar a acessibilidade para ver).
+
+## 2026-12-11 · Fase 06 · causa dos erros de transcrição ao vivo (ablação com as 30 gravações do usuário, nemo-pt)
+- Hipótese (do log real: "Pcure", "eia", "Duz", "esley" = sílaba inicial perdida): o recorte do VAD, não o modelo.
+- **WER: gravação inteira 22,9% | recorte do VAD como no app 38,6% | VAD + margem 400/250 ms 27,1% | endpointing (VAD só detecta início/fim; decodifica áudio bruto contínuo, fim após 0,8 s de silêncio) 23,5%.** 29/30 segmentos do VAD começavam depois do início real; pausas de 0,6 s partiam frases ("fala ma", "Toqua o último áudi").
+- **Aplicado:** `Endpointer` (lógica pura, `EndpointerTest`) + `SherpaSpeechRecognizer` decodificando o bruto [início−400 ms, fim+250 ms]; fim = 0,8 s (comando) / 1,2 s (ditado). Custo: +0,2 s de latência após o fim da fala.
+- **Não verificado ao vivo** (precisa da voz do usuário). Bench: `--es bench vad`.
+- Variantes "forçadas" no NLU (envi→envia, pcure→procura, trocar→toca, respon*→responde) ficam PROVISÓRIAS: reavaliar com o teste ao vivo após a correção e remover se não forem mais necessárias (pedido do usuário: corrigir a causa antes de forçar).

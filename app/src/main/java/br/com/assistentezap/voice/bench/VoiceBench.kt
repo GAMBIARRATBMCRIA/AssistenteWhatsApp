@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import br.com.assistentezap.diagnostics.Logger
+import br.com.assistentezap.voice.asr.Endpointer
 import br.com.assistentezap.voice.asr.SherpaConfigs
 import br.com.assistentezap.voice.asr.Wav
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
