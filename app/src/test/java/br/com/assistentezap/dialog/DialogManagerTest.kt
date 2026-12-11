@@ -110,7 +110,7 @@ class DialogManagerTest {
         r.run("Quero saber o que chegou.", "A segunda.", "Responde que estou esperando.", "Pode enviar.")
         assertEquals("Você tem três mensagens: duas de Maria e uma de João.", r.speech.said[0])
         assertEquals("João enviou: Estou chegando.", r.speech.said[1])
-        assertEquals("Você quer enviar para João: Estou esperando?", r.speech.said[2])
+        assertEquals("Enviar mensagem escrita para João: Estou esperando?", r.speech.said[2])
         assertEquals(listOf("João" to "Estou esperando"), r.gw.sent)
         assertEquals("Enviada para João.", r.speech.said[3])
         assertEquals(DialogState.Idle, r.dm.state.value)
@@ -149,7 +149,7 @@ class DialogManagerTest {
     @Test fun exactNameBeatsLongerName() {
         val r = rig(listOf(LexiconEntry(1, "Ana"), LexiconEntry(2, "Ana Paula")), emptyList())
         r.run("Responde para Ana que sim.")
-        assertEquals("Você quer enviar para Ana: Sim?", r.speech.said[0])
+        assertEquals("Enviar mensagem escrita para Ana: Sim?", r.speech.said[0])
     }
 
     @Test fun universalsWorkInEveryState() {
@@ -183,7 +183,7 @@ class DialogManagerTest {
     @Test fun contextKeptWithinTtl_replyGoesToLastReadContact() {
         val r = rig()
         r.run("Lê as mensagens da Maria", "Responde que sim")
-        assertEquals("Você quer enviar para Maria: Sim?", r.speech.said.last())
+        assertEquals("Enviar mensagem escrita para Maria: Sim?", r.speech.said.last())
     }
 
     @Test fun unknownThreeTimesEndsSession() {
@@ -334,5 +334,29 @@ class DialogManagerTest {
         assertEquals(listOf("Maria"), gw.opened)
         assertEquals("Abri a conversa com Maria.", speech.said.last())
         assertEquals(1, speech.said.count { it == Phrases.HEALTH_A11Y })
+    }
+
+    @Test fun regression_audioRequestWithoutRecipientStaysAudio_neverBecomesText() = runBlocking {
+        val (dm, speech, g) = recRig()
+        dm.handleText("Eu quero enviar um áudio")
+        assertEquals(Phrases.WHO_TO, speech.said.last())
+        dm.handleText("Maria")
+        assertTrue("deve perguntar sobre ÁUDIO", speech.said.last().startsWith("Gravar um áudio para Maria"))
+        dm.handleText("Sim")
+        assertEquals(listOf("start:Maria"), g.first.calls)
+    }
+
+    @Test fun regression_staleRecordConfirmationIsAbandonedByANewRequest() = runBlocking {
+        val (dm, _, g) = recRig()
+        dm.handleText("Manda um áudio pra Maria")
+        dm.handleText("Tem mensagem nova?")
+        dm.handleText("Sim")
+        assertTrue("um 'sim' depois de outro pedido não pode iniciar a gravação antiga", g.first.calls.isEmpty())
+    }
+
+    @Test fun recipientFollowUpKeepsReadIntent() = runBlocking {
+        val r = rig()
+        r.run("Lê as mensagens da", "Maria")
+        assertTrue(r.speech.said.any { it.startsWith("Maria enviou") })
     }
 }

@@ -40,7 +40,8 @@ sealed interface DialogState {
     data class Listing(val groups: List<MessageGroup>, val index: Int) : DialogState
     data class AwaitingConfirmation(val draft: ReplyDraft) : DialogState
     data class AwaitingBody(val contact: ResolvedContact) : DialogState
-    data class AwaitingRecipient(val body: String) : DialogState
+    /** "Para quem?" — guarda o pedido ORIGINAL (responder, áudio, ler…) para continuar exatamente com ele. */
+    data class AwaitingRecipient(val original: Interpretation) : DialogState
     data class AwaitingChoice(val options: List<ResolvedContact>, val original: Interpretation, val tries: Int = 0) : DialogState
     data class AwaitingMore(val remaining: List<IncomingMessage>) : DialogState
     data class AwaitingRecordStart(val contact: ResolvedContact) : DialogState
@@ -70,7 +71,7 @@ class DialogManager(
     /** Fase 04: há áudio do WhatsApp tocando (STOP também o interrompe). */
     private val isAudioPlaying: () -> Boolean = { false },
     /** Problemas que impedem funções (ex.: acessibilidade desligada após atualização, KL-23). Falado 1× por sessão. */
-    private val healthIssues: () -> List<String> = { emptyList() },
+    private val healthIssues: suspend () -> List<String> = { emptyList() },
     /** Sinal tátil de "pode falar" (vibração: não vaza para dentro da gravação como um bipe falado). */
     private val signal: () -> Unit = {},
 ) {
@@ -92,7 +93,12 @@ class DialogManager(
 
     /** Uma ativação: ouve → entende → age, até STOP, silêncio repetido ou erro. */
     suspend fun runSession() {
+        if (sessionActive) return
         sessionActive = true
+        try { sessionLoop() } finally { sessionActive = false }
+    }
+
+    private suspend fun sessionLoop() {
         var silences = 0
         healthIssues().takeIf { it.isNotEmpty() }?.let { say(it.joinToString(" ")) }
         while (sessionActive) {
@@ -169,6 +175,12 @@ class DialogManager(
     private suspend fun dispatch(i: Interpretation) {
         if (i.intent == IntentType.UNKNOWN) { onUnknown(); return }
         unknownStreak = 0
+        // Pedido novo abandona confirmações pendentes: um "sim" depois NÃO pode disparar a ação antiga.
+        val pending = _state.value
+        if ((pending is DialogState.AwaitingRecordStart || pending is DialogState.AwaitingMore ||
+                (pending is DialogState.AwaitingConfirmation && i.intent != IntentType.REPLY_TEXT)) &&
+            i.source != InterpretationSource.UNIVERSAL
+        ) _state.value = DialogState.Idle
         when (i.intent) {
             IntentType.STOP -> {
                 speech.stop(); _state.value = DialogState.Idle; sessionActive = false
@@ -238,7 +250,7 @@ class DialogManager(
         say(Phrases.willPlay(name))
         val r = gateway.playVoice(name, i.entities.ordinal)
         when (r.status) {
-            OperationStatus.SUCCESS, OperationStatus.UNCONFIRMED -> { _state.value = DialogState.Idle; sessionActive = false }
+            OperationStatus.SUCCESS, OperationStatus.UNCONFIRMED -> { _state.value = DialogState.Idle; sessionActive = false; resumeAfterAudio = true }
             OperationStatus.UNAVAILABLE -> say(Phrases.A11Y_OFF)
             OperationStatus.FAILED -> say(Phrases.audioFailure(r.reason))
         }
@@ -283,6 +295,9 @@ class DialogManager(
     }
 
     val isRecording: Boolean get() = _state.value is DialogState.Recording
+
+    /** true quando um áudio foi tocado a pedido por voz: ao terminar, a escuta deve recomeçar sozinha. */
+    @Volatile var resumeAfterAudio = false
 
     private suspend fun sayResult(r: OperationResult, ok: String) {
         say(if (r.status == OperationStatus.UNAVAILABLE) Phrases.NOT_AVAILABLE_YET else if (r.status == OperationStatus.FAILED) Phrases.SEND_FAILED else ok)
@@ -401,7 +416,9 @@ class DialogManager(
         if (ref == null) {
             val ctx = selected ?: lastGroups.singleOrNull()?.let { resolveSender(it.messages.first()) }
             if (ctx == null) {
-                _state.value = DialogState.AwaitingRecipient(body.orEmpty())
+                _state.value = DialogState.AwaitingRecipient(
+                    Interpretation(IntentType.REPLY_TEXT, br.com.assistentezap.core.Entities(messageBody = body), 0.9f, source = InterpretationSource.CONTEXT),
+                )
                 say(Phrases.WHO_TO); return
             }
             draftOrAsk(ctx, body); return
@@ -425,13 +442,12 @@ class DialogManager(
 
     private suspend fun receiveRecipient(s: DialogState.AwaitingRecipient, text: String) {
         val cands = contacts.resolve(Normalizer.key(text))
-        val interp = Interpretation(
-            IntentType.REPLY_TEXT,
-            br.com.assistentezap.core.Entities(contact = ContactRef(text, cands), messageBody = s.body.ifBlank { null }),
-            0.9f, source = InterpretationSource.CONTEXT,
-        )
+        val tokens = Normalizer.normalize(text).tokens
+        val self = cands.isEmpty() && tokens.any { it in setOf("voce", "mim", "eu") }
+        val ref = if (self) ContactRef(Phrases.SELF_NAME, listOf(ContactCandidate(ContactCandidate.SELF_ID, 1f))) else ContactRef(text, cands)
         _state.value = DialogState.Idle
-        reply(interp)
+        // Continua o MESMO pedido (bug real de 2026-12-11: "enviar um áudio" → "Para quem?" virava resposta de texto).
+        dispatch(s.original.copy(entities = s.original.entities.copy(contact = ref)))
     }
 
     private suspend fun send(d: ReplyDraft) {
@@ -494,7 +510,7 @@ class DialogManager(
         if (ref == null) {
             val ctx = selected
             if (ctx != null) { block(ctx); return }
-            _state.value = DialogState.AwaitingRecipient("")
+            _state.value = DialogState.AwaitingRecipient(i)
             say(Phrases.WHO_TO); return
         }
         when (val r = resolve(ref)) {

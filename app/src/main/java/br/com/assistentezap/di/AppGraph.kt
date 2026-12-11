@@ -141,7 +141,9 @@ class AppGraph(private val appContext: Context) {
             kotlinx.coroutines.delay(1_500)
             if (!playbackMonitor.mediaActive.value && ops.playing) {
                 ops.markEnded(); wasActive = false
-                speech.speak("Fim do áudio.")
+                speech.speakAndWait("Fim do áudio.")
+                // Pedido do usuário (2026-12-11): depois do áudio, voltar a escutar sem precisar tocar em "Falar".
+                if (dialog.resumeAfterAudio) { dialog.resumeAfterAudio = false; dialog.runSession() }
             }
         }
     }
@@ -185,8 +187,10 @@ class AppGraph(private val appContext: Context) {
             isAudioPlaying = { audioOps.playing },
             signal = { haptics.pulse() },
             healthIssues = {
+                // Conexão real do serviço (logo após abrir o app ela pode levar ~1 s): evita aviso falso.
+                if (!a11y.isConnected()) kotlinx.coroutines.withTimeoutOrNull(2_000) { while (!a11y.isConnected()) kotlinx.coroutines.delay(100) }
                 buildList {
-                    if (!demoMode && !statusChecker.isGranted(br.com.assistentezap.ui.StatusKey.ACCESSIBILITY)) add(br.com.assistentezap.dialog.Phrases.HEALTH_A11Y)
+                    if (!demoMode && !a11y.isConnected()) add(br.com.assistentezap.dialog.Phrases.HEALTH_A11Y)
                     if (!demoMode && !statusChecker.isGranted(br.com.assistentezap.ui.StatusKey.NOTIFICATION_ACCESS)) add(br.com.assistentezap.dialog.Phrases.HEALTH_LISTENER)
                 }
             },

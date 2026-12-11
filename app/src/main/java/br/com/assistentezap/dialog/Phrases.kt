@@ -71,7 +71,8 @@ object Phrases {
     fun noMessagesFrom(name: String) = "Nenhuma mensagem de $name."
     fun contactSaved(alias: String, name: String) = "Certo, $alias é $name."
     fun askWhich(a: String, b: String) = "$a ou $b?"
-    fun confirmSend(name: String, text: String) = "Você quer enviar para $name: $text?"
+    /** "escrita" deixa claro que é TEXTO (não áudio) — confusão real de 2026-12-11. */
+    fun confirmSend(name: String, text: String) = "Enviar mensagem escrita para $name: $text?"
     fun sent(name: String) = "Enviada para $name."
     fun rateChanged(faster: Boolean) = if (faster) "Falando mais rápido." else "Falando mais devagar."
     fun volumeChanged(up: Boolean) = if (up) "Mais alto." else "Mais baixo."
