@@ -1,4 +1,4 @@
-# CONTACT_RESOLUTION_REFACTORING_PLAN — plano incremental (v2)
+# CONTACT_RESOLUTION_REFACTORING_PLAN — plano incremental (v2.1)
 Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md). Os números de problema (#1–#16), seções (§) e questões (Q1–Q8) referem-se a ela. Testes: [plano de testes](CONTACT_RESOLUTION_TEST_PLAN.md). **Nada foi implementado.**
 
 ## Princípios
@@ -23,12 +23,14 @@ flowchart LR
   E3 --> E6b
   E4 --> E6b
   E6a --> E6b["E6b Ativar: ação só com destino verificado (V2/V3)"]
+  E6b --> E6c["E6c Confirmação contextual sequencial (reutiliza ChatReader/AudioOps)"]
   E6b --> E7["E7 Evidência do ASR — FUTURA, condicionada"]
   E5 --> E7
   E4 --> E8["E8 Apelidos LEARNED — FUTURA, condicionada"]
 ```
 - A E3 pode usar as regras de homofonia iniciais e, depois, as refinadas na E5 (seta pontilhada). A E3 não espera a E5 inteira.
 - **E6b exige E3, E4 e E6a concluídas.** A v1 permitia iniciar a integração com o WhatsApp antes da desambiguação; isso foi corrigido.
+- **E6c exige a E6b.** Conferir candidatos abrindo as conversas por nome reproduziria o problema #4. Com homônimos, os dois "candidatos" seriam a mesma conversa.
 
 ## Etapas
 ### E0 — Linha de base (sem mudar o app)
@@ -150,6 +152,34 @@ flowchart LR
 - **Testes:** os cenários de identidade e execução do plano de testes §3.2, no JVM e no aparelho.
 - **Aceite:** conversa aberta incorretamente, leitura incorreta e envio incorreto = 0 nos estratos críticos (n mínimo por estrato); taxa de interrupção relatada (deve ser explicável: Q3).
 
+### E6c — Confirmação contextual sequencial (arquitetura §5.5)
+- **Pré-requisitos:** E6b aceita. A conferência só é segura se cada candidato for aberto pela **sua** identidade de destino; antes da E6b, homônimos abririam a mesma conversa.
+- **Reutiliza, sem duplicar:**
+  - `ChatOpener` (só as rotas por número/notificação);
+  - `ChatReader.read` (conversa aberta: `ChatEntry.kind`/`fromMe`);
+  - `AudioOps.play/stop`;
+  - o cálculo de posição do áudio a partir do histórico (`historyVoiceFromEnd`);
+  - `Phrases.message`;
+  - o gancho de fim de áudio (`AppGraph.startAudioEndWatch` → `resumeAfterAudio` → `runSession`) e o volume ↓ (`KeyEventHub.onStop`);
+  - `NotificationQueue`/`QueuedNotices`;
+  - `UniversalCommands` (sim/não/cancela);
+  - `rejected`.
+- **Alterações previstas (não feitas):**
+  - `dialog/DialogManager.kt`: estado de conferência com candidatos, índice e pedido original, **preservado durante a reprodução**; hoje `playAudio` vai para `Idle`;
+  - `dialog/Phrases.kt`: pedido de autorização com o efeito explicado, "É essa pessoa?", "sem mensagem recebida", cancelamento;
+  - `whatsapp/WhatsAppGateway.kt` e `A11yWhatsAppGateway.kt`: leitura e reprodução **na conversa já aberta e verificada**, sem a reabertura por nome que `readChat(nome)`/`playVoice(nome)` fazem hoje. Pode ser uma sobrecarga com `DestinationIdentity` (E6a), sem duplicar `ChatReader`/`AudioOps`;
+  - seleção do último `ChatEntry` com `fromMe = false` (áudio ou texto);
+  - novo `BusyReason` para a fila de notificações.
+- **Testes:**
+  - JVM: o `DialogManagerTest` com gateway falso cobrindo autorização negada; 1º "não" → 2º "sim"; todos "não" → cancelar; conversa sem mensagem recebida; só mensagens minhas; "cancela" no meio; volume ↓ durante o áudio; notificação durante a conferência; tela mudada entre o "sim" e o envio.
+  - Aparelho: contas e contatos **de teste** homônimos com números diferentes (Q9, Q10).
+- **Aceite:**
+  - cada candidato abre a **sua** conversa (V3/V2) em 100% dos casos de teste;
+  - nenhuma ação sem "sim" + revalidação;
+  - conteúdo lido = 1 item **recebido**;
+  - os cenários do plano de testes §3.3 passam;
+  - a taxa de identificação correta e o tempo são relatados.
+
 ### E7 — Evidência do ASR (FUTURA, condicionada)
 Só depois do benchmark de ASR decidir o modelo **e** de um experimento mostrar ganho de Recall/Top-1 **sem** aumento da seleção incorreta (o PC mostrou o contrário com hotwords: 1 → 6).
 - `Utterance` ganha `AsrEvidence?` opcional.
@@ -165,6 +195,7 @@ Requisitos da arquitetura §10. Exige evidência experimental de ganho sem nova 
 | `nlu/ContactResolver.kt` | E1 | decisão privada no `DialogManager` e duplicada no harness | o `DialogManager` mistura estados, frases e política; não é testável isoladamente |
 | `nlu/ContactDetailsProvider` (interface) | E2 | o resolver precisa de atributos e números sem Android | `LexiconProvider` é síncrono e só de nomes; misturar os dois o tornaria pesado |
 | `personalization/HomophoneGroups.kt` | E3 | grupos dependem do conjunto da agenda | calcular por fala seria caro e repetido |
+| estado de conferência no `DialogManager` (não é arquivo novo) | E6c | identificar a pessoa pelo conteúdo quando nome e atributos não bastam | o `AwaitingChoice` atual só aceita resposta por nome ou ordinal e não sobrevive à reprodução de áudio |
 | tipos em `core/Contracts.kt` | E2/E6a | `whatsapp` precisa da identidade sem depender de `nlu` | não existe tipo de destino hoje |
 | `test/.../ContactResolutionEval.kt`, `tools/contact_eval/` | E0 | medir antes e depois | o harness do ASR pertence ao experimento e não pode ser alterado |
 

@@ -1,5 +1,5 @@
 # CONTACT_RESOLUTION_ARCHITECTURE — identificação de contatos e do destinatário no AssistenteZap
-Versão 2 (revisão crítica de 2026-12-17; a v1 é do mesmo dia). **Nada foi implementado.** Documentos irmãos: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) · [pesquisa](CONTACT_RESOLUTION_RESEARCH_MATRIX.md) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md).
+Versão 2.1 (2026-12-17: v2 = revisão crítica; v2.1 = confirmação contextual sequencial reutilizando leitura e áudio existentes). **Nada foi implementado.** Documentos irmãos: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) · [pesquisa](CONTACT_RESOLUTION_RESEARCH_MATRIX.md) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md).
 
 **Legenda de evidência** (a mesma nos quatro documentos):
 - **[C]** lido no código (HEAD `2f1e62f`);
@@ -29,6 +29,11 @@ Versão 2 (revisão crítica de 2026-12-17; a v1 é do mesmo dia). **Nada foi im
   - o `chatKey` das notificações e os handles de resposta (`contentIntent`/`RemoteInput`) também são indexados pelo **nome**;
   - o `RecentSenderLexicon` associa remetente a contato **por nome**.
 - **Regra geral:** sem evidência suficiente do destino, a ação **não é executada**. Isso vale também para **ler** mensagens, não só para enviar.
+- **v2.1 — confirmação contextual sequencial (§5.5).** Quando a fala e os atributos não bastam, o assistente pede autorização para conferir as conversas possíveis, uma de cada vez, usando o que **já existe e funciona** no app:
+  - leitura do histórico da conversa aberta (`ChatReader`);
+  - reprodução de áudio (`AudioOps`), com retomada da escuta no fim (`PlaybackMonitor`).
+
+  O que muda é **como a conversa de cada candidato é aberta e associada ao candidato**: pelo número ou pela notificação, nunca pelo nome.
 
 ---
 
@@ -62,7 +67,10 @@ flowchart LR
 | `NotificationHandles` / `RemoteInputReplier` | `notifications/NotificationHandles.kt`, `whatsapp/RemoteInputReplier.kt` | guardam `contentIntent`/ação de resposta **por `chatKey`** | Com homônimos, a última notificação sobrescreve: resposta no lugar errado |
 | `ContactPhoneLookup` | `personalization/ContactPhoneLookup.kt` | telefone pelo nome exato; devolve o **primeiro** encontrado | Nome repetido ou vários números → escolha arbitrária |
 | `ChatOpener` + `NodeFinder.nameMatches` | `whatsapp/ChatOpener.kt`, `accessibility/NodeFinder.kt:25-33` | abre e confere pelo **título** com prefixo ou similaridade ≥ 0,85; aceita a conversa "já aberta" | "natan silva" × "nathan silva" = 0,92 → aceita a conversa errada |
-| `ChatReader` / `readChat` | `whatsapp/ChatReader.kt` | lê o histórico **da conversa aberta** | Herda a fragilidade da abertura: lê a conversa errada sem perceber |
+| `ChatReader` / `readChat` | `whatsapp/ChatReader.kt`; `A11yWhatsAppGateway.readChat` | **existe e funciona no aparelho** [M: VALIDATION 2026-12-11, leitor silencioso e teste do usuário com histórico real ✔]. Lê a conversa **aberta**: rola até o fim, junta as linhas, devolve `ChatEntry(kind, text, voiceDurationSec, fromMe)` (`fromMe` = linha com ícone de status `ROW_STATUS`) e termina no fim da lista. O gateway abre antes com `opener.open(chatKey, nome)` | A leitura em si é reutilizável como está. O que falha é a **abertura por nome** que o gateway faz antes |
+| `AudioOps.play/stop` | `whatsapp/AudioOps.kt`; `A11yWhatsAppGateway.playVoice` | **existe e funciona no aparelho** [M: autoteste tocar/parar SUCCESS/E2; teste do usuário "tocar áudio + volume ↓" ✔]. Toca na conversa **aberta**: botões de voz visíveis (`control_btn` com rótulo "Reproduzir mensagem de voz"), ordinal contado de baixo para cima (−1 = último), E2 quando o rótulo vira "Pausar" ou a mídia fica ativa | Reutilizável. Não distingue áudio **recebido** de **enviado** |
+| Fim do áudio → retomar | `di/AppGraph.startAudioEndWatch`, `audio/PlaybackMonitor`, `DialogManager.resumeAfterAudio`/`runSession`; volume ↓ (`KeyEventHub.onStop`) | **existe** [M]: fala "Fim do áudio." e volta a ouvir | Reutilizável. Hoje o `playAudio` põe o diálogo em `Idle` antes de tocar, então não há pergunta pendente depois do áudio |
+| Mensagens recebidas por notificação | `notifications/MessageStore.fromSender`, `RoomMessageStore` | **existe**; cache cifrado com TTL | `fromSender` casa pelo nome **ou só pelo primeiro nome** (§2.3, #17) |
 
 ### 2.3 Problemas encontrados no código real
 | # | Problema | Evidência | Consequência |
@@ -83,6 +91,9 @@ flowchart LR
 | 14 | **Novo:** `chatKey` e handles de notificação indexados pelo nome normalizado | [C] `NotificationParser.kt:77`, `NotificationHandles.kt:23-27` | Dois remetentes homônimos compartilham `chatKey`: resposta por RemoteInput e abertura por `contentIntent` podem ir para a pessoa errada |
 | 15 | **Novo:** `RecentSenderLexicon` descarta o remetente quando o nome coincide com um contato | [C] `RecentSenderLexicon.kt:29-30` | O remetente passa a ser tratado como aquele contato da agenda sem nenhuma evidência além do nome |
 | 16 | **Novo:** `ContactPhoneLookup` devolve o 1º telefone de nome igual; ignora vários números | [C] | Número arbitrário quando há mais de um |
+| 17 | **v2.1:** `RoomMessageStore.fromSender` aceita remetente com o mesmo **primeiro nome** ("maria" casa "Maria Silva" e "Maria Souza") | [C] `RoomMessageStore.kt:35-41` | "Lê as da Maria" junta mensagens de pessoas diferentes; o `chatKey` usado para abrir vem da última delas |
+| 18 | **v2.1:** `AudioOps.play` não separa áudio recebido de enviado; "o último" pode ser um áudio **do próprio usuário** | [C] `AudioOps.kt:26-48` | Para identificar a pessoa, o áudio precisa ser **dela**. O `ChatReader` já sabe quem enviou (`fromMe`) |
+| 19 | **v2.1:** abrir a conversa e tocar o áudio marcam a mensagem como lida/ouvida no WhatsApp, se a confirmação de leitura estiver ligada | comportamento do WhatsApp [H: não medido no app] | Conferir candidatos tem **efeito visível para os candidatos errados** (Q9) |
 
 ### 2.4 O que já funciona e deve ser preservado
 - "ã/am" final = "an"; siglas faladas; palavras comuns dentro de nomes.
@@ -190,6 +201,69 @@ O que é persistido, atualizado ou consultado na hora:
 
 ---
 
+### 5.5 Confirmação contextual sequencial (fluxo definido pelo usuário)
+**Quando entra:** o `ContactResolver` devolve `NeedsDisambiguation` (homônimos, homófonos ou concorrentes próximos) **e** não há atributo válido pelo §7, ou o usuário não soube responder à pergunta por atributo. A intenção é qualquer uma: enviar, gravar, ler ou tocar.
+
+**Fluxo** (mantido como definido):
+1. informar a dúvida;
+2. pedir autorização para conferir;
+3. abrir cada conversa candidata, **uma por vez**;
+4. tocar um áudio **recebido**, se houver; senão, ler a **última mensagem recebida**;
+5. perguntar se é a pessoa;
+6. "não" → próximo candidato;
+7. "sim" → parar e **validar o destino** antes da ação.
+
+```mermaid
+sequenceDiagram
+  participant U as Usuário
+  participant D as DialogManager
+  participant G as WhatsAppGateway (ChatOpener + ChatReader + AudioOps)
+  D->>U: "Tenho dois contatos com esse nome. Posso abrir as conversas, uma por vez, para você reconhecer a pessoa?"
+  U->>D: "Pode."
+  loop cada candidato (no máximo N)
+    D->>G: abrir pelo DESTINO do candidato (número → deep link; ou notificação) e verificar (§5.3: V3/V2)
+    alt não verificou
+      D->>U: "Não consegui abrir essa conversa com segurança." (próximo ou cancelar)
+    else verificou
+      D->>G: ChatReader.read (conversa aberta) → último ChatEntry com fromMe = false
+      alt é áudio
+        D->>G: AudioOps.play(ordinal do áudio recebido)
+        Note over D,U: "Fim do áudio." (PlaybackMonitor) → retoma com a pergunta pendente
+      else é texto/outro
+        D->>U: lê a última mensagem recebida (Phrases.message)
+      end
+      D->>U: "É essa pessoa?"
+      U->>D: "Não" → rejected += candidato; próximo  |  "Sim" → para
+    end
+  end
+  D->>G: antes da ação: revalidar que a tela é a conversa do candidato escolhido (ou reabrir pelo destino)
+  D->>U: confirmação final (envio): "Enviar para a pessoa da conversa que você acabou de ouvir: …?"
+```
+
+**Componentes reutilizados, sem duplicar:**
+| Passo | Componente que já existe | Como é reutilizado | Ajuste necessário (implementação futura) |
+|---|---|---|---|
+| perguntar, autorizar, "sim/não", "cancela" | `RuleBasedInterpreter` + `UniversalCommands` (CONFIRM/DENY/CANCEL/STOP), `DialogManager.confirm/deny`, `Phrases` | mesmo reconhecimento de respostas | estado novo no `DialogManager` com a lista de candidatos, o índice e o pedido original. Precisa **sobreviver** à reprodução (hoje `playAudio` vai para `Idle`) |
+| abrir a conversa do candidato | `ChatOpener` | mesmas rotas: notificação → telefone → busca | só pelas rotas de **identidade** (número/notificação, E6a/E6b). A busca por nome fica **proibida** aqui: com homônimos, ela abriria a **mesma** conversa para os dois candidatos (abre o 1º resultado com o título igual) |
+| achar o conteúdo | `ChatReader.read` (conversa aberta), `ChatEntry.fromMe`, `ChatEntry.kind` | sem mudança no leitor | o gateway precisa de uma operação que leia a conversa **já aberta e verificada**, sem abrir de novo por nome (hoje `readChat(nome)` abre por nome) |
+| tocar o áudio recebido | `AudioOps.play(ordinal)` + o mesmo cálculo de posição do fim usado após ler o histórico (`historyVoiceFromEnd` no `DialogManager`) | o ordinal do áudio recebido vem do `ChatReader` (posição entre os áudios, contada do fim) | filtrar `fromMe = false` ao escolher **qual** áudio (#18). A posição continua contada sobre **todos** os áudios, como o `AudioOps` conta. Alinhamento verificado só no caso já testado (Q10) |
+| ler a última recebida | `Phrases.message`, `readMessages(..., about = c)` | mesma fala | escolher o último `ChatEntry` com `fromMe = false`, **uma** mensagem só |
+| fim do áudio e retomada | `startAudioEndWatch` → "Fim do áudio." → `resumeAfterAudio` → `runSession`; volume ↓ (`KeyEventHub.onStop`) | mesmo gancho | a sessão retomada encontra o estado pendente e faz a pergunta "É essa pessoa?" |
+| notificações no meio | `NotificationQueue`/`QueuedNotices` (`BusyReason`) | mesma fila | novo motivo de ocupação; o resumo vem só depois |
+| recusados | `rejected` no `DialogManager` → `ContactQuery.rejected` | mesmo conceito | — |
+
+**Regras de segurança do fluxo:**
+- **Associação candidato ↔ conversa só por identidade de destino** (número com V3 ou notificação com V2). Dois candidatos homônimos com números diferentes abrem conversas **diferentes**, garantidas pelo número. Por nome isso não é possível.
+- **Autorização antes de abrir.** A frase explica o efeito: "vou abrir e tocar uma mensagem de cada um", e as conversas podem ficar marcadas como lidas (#19, Q9). Sem autorização → pedir outro identificador ou cancelar.
+- **Conteúdo mínimo:** um áudio **ou** uma mensagem por candidato, e só **recebidos** (`fromMe = false`). Nunca ler o histórico inteiro para identificar.
+- **Sem mensagem recebida** na conversa → dizer isso ("Essa conversa não tem mensagem dele") e perguntar se quer passar ao próximo. **Ausência de conteúdo não é evidência.** Não deduzir "então é o outro".
+- **"Sim" fixa o destino daquele candidato.** Antes da ação: revalidar a tela (mesma conversa, sem troca de app ou tela) ou reabrir pelo mesmo destino. Para envio, a confirmação final continua obrigatória e cita **a conversa conferida**, não só o nome.
+- **Fim da lista sem "sim"** → "Não encontrei a pessoa. Cancelei." Não perguntar de novo pelos mesmos.
+- **"Cancela"/"para" a qualquer momento** encerra sem ação. Volume ↓ para o áudio e retoma a pergunta (gancho existente).
+- **Limite de candidatos** (proposta: N = 3; Q8/Q11). Mais que isso → pedir outro identificador antes.
+- **Grupos** nunca entram como candidatos de "pessoa".
+- **Residual:** o usuário pode dizer "sim" para a pessoa errada (conteúdo parecido, voz parecida). O fluxo reduz o risco, mas não o elimina. A confirmação final e o registro no `CorrectionLog` (`CONFIRMED` via conferência) servem de auditoria, não de aprendizado.
+
 ## 6. Homônimos, homófonos e colisões fonéticas
 | Tipo | Definição | Como se detecta | Efeito |
 |---|---|---|---|
@@ -201,7 +275,7 @@ Sinais complementares, **não** provas:
 - **TTS idêntico** (Piper com síntese determinística deu áudio igual para Natan/Nathan Silva [M]) mostra que **a voz do assistente não diferencia**. Então a confirmação por nome é inválida para esse par **com essa voz**. **Não prova** que as pessoas pronunciem igual, nem o contrário (TTS diferente não prova que soem diferentes).
 - Pares que o usuário confundiu de fato (correções no `CorrectionLog`) mostram ambiguidade **para aquele usuário**: tratar como concorrentes que exigem pergunta.
 
-Regra conservadora (exemplo obrigatório): candidatos Nathan e Natan, sem atributo diferenciador fornecido ou disponível → repetir o nome **não** resolve. Resultado: `NeedsDisambiguation` pedindo **outra** informação (apelido, número). Sem resposta útil → **cancelar**.
+Regra conservadora (exemplo obrigatório): candidatos Nathan e Natan, sem atributo diferenciador fornecido ou disponível → repetir o nome **não** resolve. Resultado: `NeedsDisambiguation` pedindo **outra** informação (apelido, número) **ou**, com autorização, a **conferência sequencial** das conversas (§5.5). Sem resposta útil e sem "sim" na conferência → **cancelar**.
 
 ---
 
@@ -225,7 +299,7 @@ Um atributo só é usado se **todos** os critérios forem atendidos:
 | Última interação ("o que te mandou mensagem hoje") | cache de notificações | por nome do remetente | fraco; inválido para homônimos | serve para **homófonos** com grafias distintas na agenda (a notificação traz a grafia da agenda) |
 | Frequência de conversa | — | — | **não é atributo** | nunca desempata (ataque de ambiguidade acidental) |
 
-Sem atributo que satisfaça os 6 critérios → `NeedsDisambiguation` (pedir outro identificador) ou `NoReliableCandidate`. Atributo ausente **nunca** é inventado nem inferido.
+Sem atributo que satisfaça os 6 critérios → `NeedsDisambiguation` (pedir outro identificador ou oferecer a conferência sequencial do §5.5) ou `NoReliableCandidate`. Atributo ausente **nunca** é inventado nem inferido.
 
 ---
 
@@ -337,7 +411,10 @@ flowchart TD
   E -- sim --> G{top em grupo HOMONYM/HOMOPHONE com outro membro não recusado?}
   G -- sim --> AT{atributo válido pelos 6 critérios §7?}
   AT -- sim --> ND[NeedsDisambiguation por atributo]
-  AT -- não --> NO["NeedsDisambiguation(ASK_IDENTIFIER) → sem resposta útil: cancelar"]
+  AT -- não --> SEQ{"há destino verificável (número/notificação) para os candidatos?"}
+  SEQ -- sim --> CCS["Confirmação contextual sequencial (§5.5), com autorização"]
+  SEQ -- não --> NO["NeedsDisambiguation(ASK_IDENTIFIER) → sem resposta útil: cancelar"]
+  CCS -- "nenhum sim / recusou autorização" --> NO
   G -- não --> M{evidência forte e margem? limiares calibrados — até lá, os atuais}
   M -- "2+ próximos (inclui colisões)" --> ND2[NeedsDisambiguation por nome]
   M -- "1 fraco" --> UC["Selected(needsConfirmation)"]
@@ -370,6 +447,9 @@ Todas as ações sensíveis (enviar, gravar, ler histórico, tocar áudio) passa
 | Q6 | As notificações do WhatsApp trazem identificador estável da conversa/pessoa (`shortcutId`, `LocusId`, `Person.key/uri`)? | o extrator lê só `person.name` [C] | se sim, `chatKey` e handles por id; grupo e última interação ficam associáveis com certeza | dump de depuração desses campos (sem texto), aparelho de teste |
 | Q7 | Lista de regras de equivalência de pronúncia (homófonos) | depende do corpus pt-BR | regras mínimas × mais amplas | E5: medir colisões × homófonos rotulados |
 | Q8 | Meta de taxa de esclarecimento aceitável | experiência de pessoas cegas e idosas | — | teste com usuários |
+| Q9 | Abrir a conversa e tocar o áudio de um candidato errado marca a mensagem como lida/ouvida para ele? Isso é aceitável? | depende da configuração de confirmação de leitura do usuário; não medido | avisar na autorização; ler a última mensagem pelo **cache da notificação** quando ela estiver lá (não abre a conversa), mas só se o cache estiver ligado à **mesma identidade** de notificação (Q6), não por nome (#17) | teste no aparelho com 2 contas de teste; decisão do usuário |
+| Q10 | O ordinal do áudio recebido calculado pelo `ChatReader` sempre bate com o botão que o `AudioOps` toca? | os dois contam de baixo para cima, mas o `AudioOps` só vê os botões **visíveis** depois da rolagem; com áudio antigo fora da tela, o alvo pode ser outro | conferir depois de tocar (duração/posição do item tocado) ou limitar a conferência ao áudio recebido visível no fim | teste no aparelho: conversa com áudios meus e dele intercalados e áudio fora da tela |
+| Q11 | Limite de candidatos na conferência sequencial e ordem de apresentação | memória de curto prazo; tempo | 2 ou 3; ordem alfabética ou pela mais recente (a ordem não pode sugerir "o mais provável") | teste com usuários |
 
 ---
 
@@ -383,7 +463,7 @@ Todas as ações sensíveis (enviar, gravar, ler histórico, tocar áudio) passa
 ## 15. Conclusão executiva (revisada)
 1. **Dá para melhorar sem refatoração estrutural?** Não, para o problema principal. A identidade em cadeia exige contratos novos (`core`) e mudanças no gateway e nas notificações. A decisão exige extrair o `ContactResolver`.
 2. **Principal limitação técnica:** o destino é representado por **nome** em todas as camadas (léxico, `chatKey`, handles, abertura e verificação), e a plataforma não dá um identificador da conversa aberta.
-3. **Melhor relação ganho/custo:** os grupos HOMONYM/HOMOPHONE + abstenção no `ContactResolver` (E3), com a identidade pelo número (E2/E6).
+3. **Melhor relação ganho/custo** (inalterada; a v2.1 acrescenta a conferência sequencial como saída para homônimos sem atributo, reutilizando leitura e áudio já existentes): os grupos HOMONYM/HOMOPHONE + abstenção no `ContactResolver` (E3), com a identidade pelo número (E2/E6).
 4. **Primeira etapa:** E0 (linha de base com as 5 classes de erro), depois E1 (extração equivalente).
 5. **O que espera o benchmark de ASR:** hotwords, `ysProbs`/confiança, 2ª passagem, calibração final dos limiares (E7).
 6. **Risco residual:**

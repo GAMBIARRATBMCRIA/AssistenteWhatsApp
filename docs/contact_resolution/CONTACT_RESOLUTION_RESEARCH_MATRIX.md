@@ -1,4 +1,4 @@
-# CONTACT_RESOLUTION_RESEARCH_MATRIX — técnicas estudadas × AssistenteZap (v2)
+# CONTACT_RESOLUTION_RESEARCH_MATRIX — técnicas estudadas × AssistenteZap (v2.1)
 Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · etapas citadas: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md).
 
 ## Níveis de evidência (usados em todas as linhas)
@@ -39,6 +39,7 @@ Prioridade: **P1** = pode entrar nas etapas E0–E6 (sem depender do ASR, sem tr
 | Recuperação fonética sobre o texto + decisão com abstenção | prática já no código (`ContactMatcher`) | nome transcrito com outra grafia | recuperador + política | sim | desprezível | não | sim | N1 (comportamento atual medido) | **P1** | o recall depende da codificação (E5) |
 | Grupos de homônimos/homófonos + desambiguação por atributo | ideia análoga à de concorrentes explícitos do PARCO (arXiv 2509.04357, verificada), aqui **sem** modelo | escolha automática insegura | regra no resolver + dados da agenda | sim | desprezível | não | sim | N1 para o problema (agiu direto 3/3); **N4 para a solução** (não implementada) | **P1** | depende de atributos disponíveis e válidos |
 | Identidade pelo número + verificação da conversa | prática de engenharia; sem estudo de referência | conversa errada aberta/aceita | contratos de destino + gateway | parcial: limitada pelo que o WhatsApp expõe (Q1–Q3, Q6) | baixo | não | sim | N1 para o problema (título 0,92 aceito, lido no código); **N4 para o deep link como evidência** (Q3) | **P1** | sem identificador da conversa aberta |
+| Confirmação contextual sequencial (identificar a pessoa pelo conteúdo da conversa) | prática de produto; sem estudo de referência localizado | homônimos/homófonos sem atributo | `ChatReader` + `AudioOps` + abertura por identidade de destino | sim: os **mecanismos de leitura e reprodução existem e funcionam no aparelho** | uma abertura + leitura/áudio por candidato | não | sim | **N1** para leitura e áudio [VALIDATION 2026-12-11]; **N4** para o fluxo de conferência e o reconhecimento pelo usuário | **P1** (E6c) | depende da E6b (abrir cada candidato pela sua identidade); efeito de "lida" (Q9); alinhamento do ordinal do áudio (Q10) |
 | Codificação fonética pt-BR | `metaphonebr` (Ipea, CRAN, verificada); Metaphone-ptBR (Launchpad, verificada); estudo UFSM 2017 (verificado, só o resumo) | grafias diferentes, mesmo som; colisões | função em Kotlin | sim (porte) | desprezível | não | sim | **N3** para pareamento de cadastros; **N4** para erros de ASR em pt-BR | **P1** (comparar na E5) | feito para pareamento, não para fala; colisão ≠ homofonia |
 | TTS como indicador de indistinguibilidade | adaptação própria; Sim et al. 2019 usa TTS para **treino** (arXiv 1912.09251, verificada) | confirmação que não diferencia | síntese determinística do Piper | sim | ~0,3–1 s por nome (estimativa, N4) | não | sim | **N1**: áudio idêntico para 3 pares com a voz miro-high | **P1** (só como sinal) | mostra que **a voz** não diferencia; **não prova** homofonia nem o contrário |
 | LM de classe / contatos no grafo | Aleksic et al. 2015 (ICASSP, verificada só a referência); McGraw et al. 2016 (arXiv 1603.03185, verificada) | nomes raros | decodificador com LM/WFST | ✗ hoje (sem FST offline na API) | médio | não p/ o LM | sim | N3 (inglês, sistemas 2015–16) | P3 | runtime novo |
@@ -57,7 +58,7 @@ Prioridade: **P1** = pode entrar nas etapas E0–E6 (sem depender do ASR, sem tr
 ## 3. O que está pronto × o que exige pesquisa
 **Pronto para implementar** (P1; a evidência do **problema** é N1; a da **solução** será medida nas etapas):
 1. `ContactResolver` com abstenção;
-2. grupos HOMONYM/HOMOPHONE, com colisões tratadas à parte;
+2. grupos HOMONYM/HOMOPHONE, com colisões tratadas à parte, e conferência sequencial quando não há atributo (E6c);
 3. atributos pelos 6 critérios;
 4. identidade pelo número, com verificação V2/V3;
 5. comparação de codificações pt-BR no corpus local (E5).

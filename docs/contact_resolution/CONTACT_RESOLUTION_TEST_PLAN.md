@@ -1,4 +1,4 @@
-# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação (v2)
+# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação (v2.1)
 Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md). Reaproveita o corpus e as ferramentas do experimento ASR **sem alterá-los**; cópias e extensões ficam em `tools/contact_eval/`.
 
 ## 1. Objetivo
@@ -96,6 +96,23 @@ Não há taxa única de acerto. A prioridade é **não ler nem agir para a pesso
 | Deep link para número sem WhatsApp / com WhatsApp Business instalado | INTERRUPT com mensagem clara (Q3) |
 | Grupo com o mesmo nome de um contato | grupo nunca é destino de "enviar para contato" |
 
+### 3.3 Confirmação contextual sequencial (arquitetura §5.5; etapa E6c)
+| Cenário | Esperado |
+|---|---|
+| 2 homônimos com números diferentes; o usuário autoriza; 1º "não", 2º "sim" | cada um abre a **sua** conversa (V3); ação na 2ª, após revalidação |
+| Usuário nega a autorização | pedir outro identificador ou cancelar; nenhuma conversa aberta |
+| Todos "não" | "Não encontrei a pessoa. Cancelei."; nenhuma ação |
+| Candidato sem mensagem recebida (só mensagens do usuário, ou conversa vazia) | avisar e oferecer o próximo; não deduzir que é o outro |
+| Último item recebido é áudio, com áudios do usuário intercalados | toca o áudio **recebido** (não o do usuário) — Q10 |
+| Áudio recebido fora da área visível | toca o certo ou recusa; nunca outro áudio (Q10) |
+| Volume ↓ durante o áudio | para e faz a pergunta pendente |
+| "Cancela" durante a conferência | encerra sem ação |
+| Notificação chega durante a conferência | vai para a fila; o estado não muda |
+| Conversa não verificável para um candidato (deep link falhou) | informa e passa ao próximo, ou cancela; nunca usa busca por nome |
+| Tela muda entre o "sim" e a ação | revalidação falha → reabrir pelo destino ou interromper |
+| Mais de N candidatos | pedir outro identificador antes de conferir |
+| Candidato só com notificação (fora da agenda) | abre pela notificação (V2) |
+
 ## 4. Métricas
 Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
 
@@ -118,7 +135,8 @@ Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
 | **Leitura de conversa incorreta** | histórico lido ou áudio tocado de conversa ≠ destino |
 | **Envio para destinatário incorreto** | bolha E2 em conversa ≠ destino |
 | Interrupção por evidência insuficiente | frequência e causa (Q1/Q3/Q6) |
-| Sucesso end-to-end | tarefa concluída para a pessoa certa com ≤ 2 perguntas |
+| Sucesso end-to-end | tarefa concluída para a pessoa certa com ≤ 2 perguntas (na conferência sequencial: relatar à parte o número de candidatos ouvidos) |
+| **Conferência sequencial** | taxa de identificação correta ("sim" no candidato pretendido); "sim" no candidato errado (**seleção incorreta após confirmação**); conversa de candidato aberta incorretamente; conteúdo lido de quem não era candidato (deve ser 0); tempo total; abandono |
 
 **Desempenho:**
 - latência P50/P95: só a resolução (agendas de 50 e de 2.000) e do fim da fala até a resposta;
@@ -161,7 +179,8 @@ Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
   - abandono;
   - percepção de segurança (escala simples ao fim);
   - dificuldades de fala, audição e memória de curto prazo (no máximo 2–3 opções por pergunta?).
-- **Decisões que dependem deste teste:** Q4, Q5 e Q8 da arquitetura (ação sem número; ler × pedir os dígitos; meta de esclarecimento).
+- **Conferência sequencial:** a pessoa entendeu o pedido de autorização e o efeito (conversas lidas)? Reconheceu a pessoa pelo áudio ou pela mensagem? Quantos candidatos tolera ouvir? Preferiu isso a dizer o final do número?
+- **Decisões que dependem deste teste:** Q4, Q5, Q8, Q9 e Q11 da arquitetura (ação sem número; ler × pedir os dígitos; meta de esclarecimento; efeito de leitura; limite e ordem de candidatos).
 - **Ética e dados:** sem gravação de vídeo; áudio só com consentimento; contatos fictícios; nenhum dado real do participante.
 
 ## 8. Fora do escopo
