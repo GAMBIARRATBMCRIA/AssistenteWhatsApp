@@ -9,8 +9,9 @@ import androidx.room.RoomDatabase
     entities = [
         ContactEntity::class, AliasEntity::class, PhraseEntity::class,
         CorrectionEntity::class, MessageCacheEntity::class, OperationLogEntity::class,
+        PhoneticVariantEntity::class, PhoneticEventEntity::class, ContactUsageEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -20,9 +21,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun corrections(): CorrectionDao
     abstract fun messageCache(): MessageCacheDao
     abstract fun operationLog(): OperationLogDao
+    abstract fun phonetics(): PhoneticDao
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "assistente.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "assistente.db").addMigrations(MIGRATION_1_2).build()
     }
 }

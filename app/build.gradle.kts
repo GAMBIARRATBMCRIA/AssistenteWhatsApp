@@ -30,6 +30,9 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    // MigrationTestHelper lê os schemas exportados pelo Room (androidTest).
+    sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")
 }
 
 kotlin {

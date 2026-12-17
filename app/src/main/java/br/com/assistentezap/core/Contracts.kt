@@ -24,7 +24,11 @@ enum class IntentType {
 /** TODAY = "de hoje" (PHASE_07 item 8: lê o histórico da conversa desde o separador "Hoje"). */
 enum class MessageScope { RECENT, ALL_UNREAD, LAST, TODAY }
 
-data class ContactCandidate(val contactId: Long, val score: Float) {
+/**
+ * [learned] = o score veio de uma variante fonética aprendida do usuário (memória individual), não do nome cadastrado.
+ * Candidato aprendido nunca autoriza ação direta: o diálogo sempre confirma ("Você quis dizer X?").
+ */
+data class ContactCandidate(val contactId: Long, val score: Float, val learned: Boolean = false) {
     companion object {
         /** Conversa consigo mesmo ("Você" no WhatsApp). */
         const val SELF_ID = -100L

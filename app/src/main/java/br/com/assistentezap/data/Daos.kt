@@ -88,3 +88,33 @@ interface OperationLogDao {
     @Query("SELECT * FROM operation_log ORDER BY at DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<OperationLogEntity>
 }
+
+@Dao
+interface PhoneticDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVariant(v: PhoneticVariantEntity): Long
+
+    @Query("SELECT * FROM phonetic_variant")
+    suspend fun variants(): List<PhoneticVariantEntity>
+
+    @Insert
+    suspend fun addEvent(e: PhoneticEventEntity): Long
+
+    @Query("SELECT * FROM phonetic_event WHERE variantId = :variantId ORDER BY at, id")
+    suspend fun events(variantId: Long): List<PhoneticEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUsage(u: ContactUsageEntity)
+
+    @Query("SELECT * FROM contact_usage")
+    suspend fun usage(): List<ContactUsageEntity>
+
+    @Query("DELETE FROM phonetic_variant")
+    suspend fun clearVariants()
+
+    @Query("DELETE FROM phonetic_event")
+    suspend fun clearEvents()
+
+    @Query("DELETE FROM contact_usage")
+    suspend fun clearUsage()
+}

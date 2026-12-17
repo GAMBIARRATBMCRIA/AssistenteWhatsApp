@@ -187,7 +187,7 @@ Só depois do benchmark de ASR decidir o modelo **e** de um experimento mostrar 
 - `ysProbs` só depois de medir a correlação com erros reais.
 
 ### E8 — Apelidos LEARNED (FUTURA, condicionada)
-Requisitos da arquitetura §10. Exige evidência experimental de ganho sem nova seleção incorreta. Não antecipar.
+Requisitos da arquitetura §10. Exige evidência experimental de ganho sem nova seleção incorreta. ~~Não antecipar.~~ **Antecipada em parte por decisão do usuário (2026-12-17): memória fonética individual, TD-22, [PHONETIC_MEMORY.md](PHONETIC_MEMORY.md)** — tabelas próprias (`phonetic_*`), não a tabela `alias`. Diferenças em relação ao §10: correção explícita valida de uma vez (confirmação/refazer exigem 2 ocasiões). **Ainda pendentes dos requisitos do §10:** visualização e exclusão pelo usuário (só existem `all()`/`clear()`, sem tela) e a medição de ganho sem aumento da seleção incorreta (E0/E5).
 
 ## Arquivos novos (justificativa)
 | Arquivo | Etapa | Problema que resolve | Por que o existente não basta |

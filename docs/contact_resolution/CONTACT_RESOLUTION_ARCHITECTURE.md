@@ -339,7 +339,7 @@ O funcionamento offline não elimina riscos:
 - **Correção sem nome** ("não, o outro"): só exclui.
 - **`CorrectionLog`** (evolução da tabela `correction`): eventos `OFFERED`, `CONFIRMED`, `REJECTED`, `CORRECTED`, `CANCELLED`, com `heardNormalized`, ids (oferecido/final), tipo do grupo, intenção e data. Sem texto de mensagem. Serve para auditoria e medição. **Não alimenta decisões** na implementação inicial.
 - **Confirmação isolada não é verdade de referência.** O usuário pode dizer "sim" a uma pergunta mal entendida.
-- **LEARNED fica fora** da implementação (E8, futura). Só entra com:
+- **LEARNED fica fora** da implementação (E8, futura). *(2026-12-17: o usuário aprovou uma memória fonética individual; ver [PHONETIC_MEMORY.md](PHONETIC_MEMORY.md) e a nota na E8 do plano.)* Só entra com:
   - evidência experimental de ganho sem aumento da seleção errada;
   - ≥ 2 confirmações independentes da mesma forma ouvida → mesmo contato, sem recusa no meio, fora de grupos;
   - rastreabilidade (de quais eventos veio);

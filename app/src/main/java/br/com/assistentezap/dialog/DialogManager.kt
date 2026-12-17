@@ -22,6 +22,8 @@ import br.com.assistentezap.nlu.Lexicon
 import br.com.assistentezap.nlu.Normalizer
 import br.com.assistentezap.notifications.MessageStore
 import br.com.assistentezap.personalization.AliasWriter
+import br.com.assistentezap.personalization.PhoneticEvidence
+import br.com.assistentezap.personalization.PhoneticLearning
 import br.com.assistentezap.voice.asr.RecognizerEvent
 import br.com.assistentezap.voice.asr.RecognizerFailure
 import br.com.assistentezap.voice.asr.SpeechRecognizer
@@ -81,6 +83,8 @@ class DialogManager(
     private val signal: () -> Unit = {},
     /** PHASE_07 item 5: mensagens que chegaram durante áudio/gravação/conversa (fila do `Announcer`). */
     private val takeQueued: () -> br.com.assistentezap.core.QueuedNotices? = { null },
+    /** Memória fonética individual e uso de contatos (PHONETIC_MEMORY.md). Só recebe respostas do usuário; nunca decide. */
+    private val learning: PhoneticLearning = PhoneticLearning.NONE,
 ) {
     private val _state = MutableStateFlow<DialogState>(DialogState.Idle)
     val state: StateFlow<DialogState> = _state.asStateFlow()
@@ -91,6 +95,9 @@ class DialogManager(
     private var lastGroups: List<MessageGroup> = emptyList()
     /** Contatos que o usuário recusou ("não é ele") no pedido em curso: não são oferecidos de novo. */
     private val rejected = HashSet<Long>()
+    /** Último "Não achei X": se o mesmo pedido for refeito e resolver um contato, X vira observação provisória (não prova). */
+    private data class Miss(val raw: String, val intent: IntentType, val at: Long)
+    private var lastMiss: Miss? = null
     /** Histórico lido (item 8): áudio → posição contada do fim da conversa; e os do último lote lido. */
     private var historyVoiceFromEnd: Map<String, Int> = emptyMap()
     private var historyAudios: List<Int> = emptyList()
@@ -276,10 +283,10 @@ class DialogManager(
     private suspend fun playAudio(i: Interpretation) {
         val ref = i.entities.contact
         val name: String? = if (ref == null) selected?.name else when (val r = resolve(ref)) {
-            is Resolution.One -> r.c.name
+            is Resolution.One -> { identified(ref, r.c, i.intent); r.c.name }
             is Resolution.Ambiguous -> { askChoice(listOf(r.a, r.b), i); return }
             is Resolution.Uncertain -> { askContactConfirm(r.c, i); return }
-            is Resolution.NotFound -> { _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)); return }
+            is Resolution.NotFound -> { missed(r.raw, i.intent); _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)); return }
         }
         if (!gateway.supportsAudio) { say(Phrases.NOT_AVAILABLE_YET); return }
         // Logo após ler o histórico (item 8): "toca esse" / "toca o segundo" = áudios desse lote, na ordem lida.
@@ -367,7 +374,10 @@ class DialogManager(
             is DialogState.AwaitingRecordStart -> startRecording(s.contact)
             is DialogState.Recording -> finishRecording(send = true)
             is DialogState.AwaitingChoice -> say("Qual deles?")
-            is DialogState.AwaitingContactConfirm -> { _state.value = DialogState.Idle; withChosen(s.original, s.contact)?.let { dispatch(it) } }
+            is DialogState.AwaitingContactConfirm -> {
+                learnAnswer(s.contact, s.original, confirmed = true)
+                _state.value = DialogState.Idle; withChosen(s.original, s.contact)?.let { dispatch(it) }
+            }
             else -> say(Phrases.NOTHING_TO_CONFIRM)
         }
     }
@@ -381,6 +391,7 @@ class DialogManager(
             is DialogState.AwaitingContactConfirm -> if (s.original.intent == IntentType.ASSIGN_ALIAS) {
                 _state.value = DialogState.Idle; say(Phrases.CANCELLED)
             } else {
+                learnAnswer(s.contact, s.original, confirmed = false)
                 s.contact.id?.let { rejected += it }
                 _state.value = DialogState.AwaitingRecipient(s.original.copy(entities = s.original.entities.copy(contact = null)))
                 say(Phrases.SAY_NAME_AGAIN)
@@ -633,7 +644,8 @@ class DialogManager(
         if (second != null && top.score < EXACT_SCORE && top.score - second.score < AMBIGUITY_GAP) {
             return announced(ref) ?: Resolution.Ambiguous(a, ResolvedContact(second.contactId, nameOf(second.contactId) ?: ref.raw))
         }
-        return if (top.score >= CERTAIN_SCORE) Resolution.One(a) else announced(ref) ?: Resolution.Uncertain(a)
+        // Variante aprendida nunca autoriza sozinha: sempre "Você quis dizer X?" (a nota já fica < 0,9; esta é a trava explícita).
+        return if (top.score >= CERTAIN_SCORE && !top.learned) Resolution.One(a) else announced(ref) ?: Resolution.Uncertain(a)
     }
 
     /**
@@ -664,12 +676,50 @@ class DialogManager(
             say(Phrases.WHO_TO); return
         }
         when (val r = resolve(ref)) {
-            is Resolution.One -> block(r.c)
+            is Resolution.One -> { identified(ref, r.c, i.intent); block(r.c) }
             is Resolution.Ambiguous -> askChoice(listOf(r.a, r.b), i)
             is Resolution.Uncertain -> askContactConfirm(r.c, i)
-            is Resolution.NotFound -> { _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)) }
+            is Resolution.NotFound -> { missed(r.raw, i.intent); _state.value = DialogState.Idle; say(Phrases.contactNotFound(r.raw)) }
         }
     }
+
+    // ---------- memória fonética: o diálogo só informa o que o usuário respondeu ----------
+
+    private fun missed(raw: String, intent: IntentType) { lastMiss = raw.takeIf { it.isNotBlank() }?.let { Miss(it, intent, clock()) } }
+
+    /** O usuário identificou [c] neste pedido: uso do contato (só ordena) e, se refez um pedido que falhou, observação provisória. */
+    private suspend fun identified(ref: ContactRef, c: ResolvedContact, intent: IntentType) {
+        val id = c.id ?: return
+        learning.contactUsed(id)
+        val miss = lastMiss ?: return
+        lastMiss = null
+        if (miss.intent == intent && clock() - miss.at <= RETRY_WINDOW_MS && Normalizer.key(miss.raw) != Normalizer.key(ref.raw)) {
+            learning.record(PhoneticEvidence.RETRY_RESOLVED, miss.raw, id, intent = intent)
+        }
+    }
+
+    /** "Sim"/"não" a "Você quis dizer [c]?" para o trecho que o usuário disse no pedido [original]. */
+    private suspend fun learnAnswer(c: ResolvedContact, original: Interpretation, confirmed: Boolean) {
+        if (original.intent == IntentType.ASSIGN_ALIAS) return
+        val id = c.id ?: return
+        val heard = original.entities.contact?.raw?.takeIf { it.isNotBlank() } ?: return
+        learning.record(if (confirmed) PhoneticEvidence.CONFIRMED else PhoneticEvidence.DENIED, heard, id, isLearnedMatch(heard, id), original.intent)
+    }
+
+    /** "Não, Y": só vira correção se Y foi identificado sem a memória (nome cadastrado, nota ≥ 0,9, sem empate próximo). */
+    private suspend fun learnCorrection(original: Interpretation, cands: List<ContactCandidate>) {
+        if (original.intent == IntentType.ASSIGN_ALIAS) return
+        val heard = original.entities.contact?.raw?.takeIf { it.isNotBlank() } ?: return
+        val top = cands.firstOrNull() ?: return
+        val second = cands.getOrNull(1)
+        if (top.score >= CERTAIN_SCORE && !top.learned && (second == null || top.score - second.score >= AMBIGUITY_GAP)) {
+            learning.record(PhoneticEvidence.CORRECTED_TO, heard, top.contactId, false, original.intent)
+        }
+    }
+
+    /** A proposta de [id] para [heard] veio de uma variante aprendida? (aceitá-la não pode reforçar a própria variante) */
+    private fun isLearnedMatch(heard: String, id: Long) =
+        contacts.resolve(Normalizer.key(heard)).firstOrNull { it.contactId == id }?.learned == true
 
     private suspend fun askContactConfirm(c: ResolvedContact, original: Interpretation) {
         _state.value = DialogState.AwaitingContactConfirm(c, original)
@@ -692,6 +742,8 @@ class DialogManager(
         val name = n.original(from, t.size).trim().trimEnd('.', ',', '!', '?', ';', ':')
         val cands = contacts.resolve(Normalizer.key(name)).filter { it.contactId != s.contact.id }
         if (!denied && cands.none { it.score >= MIN_CONTACT_SCORE }) return false
+        learnAnswer(s.contact, s.original, confirmed = false) // o recusado perde a associação, se havia
+        if (denied) learnCorrection(s.original, cands)
         s.contact.id?.let { rejected += it }
         _state.value = DialogState.Idle
         val ref = ContactRef(name, cands)
@@ -725,6 +777,7 @@ class DialogManager(
             askChoice(s.options, s.original, s.tries + 1); return
         }
         _state.value = DialogState.Idle
+        s.options.forEach { learnAnswer(it, s.original, confirmed = it === pick) }
         dispatch(withChosen(s.original, pick) ?: return)
     }
 
@@ -735,6 +788,8 @@ class DialogManager(
 
     companion object {
         const val MAX_READ = 5
+        /** Refazer o mesmo pedido até este tempo depois de um "Não achei" liga as duas falas (observação provisória). */
+        const val RETRY_WINDOW_MS = 60_000L
         private const val HISTORY_ID = "chat:"
         const val MIN_CONTACT_SCORE = 0.7f
         const val AMBIGUITY_GAP = 0.1f

@@ -101,7 +101,13 @@ class AppGraph(private val appContext: Context) {
             override fun entries() = if (demoMode) demoLexicon.entries() else emptyList()
         })
     }
-    val contactMatcher by lazy { ContactMatcher(lexicon) }
+    /** Memória fonética individual + uso de contatos (PHONETIC_MEMORY.md). Carrega em segundo plano; até lá o matcher age como antes. */
+    val phoneticMemory by lazy {
+        br.com.assistentezap.personalization.PhoneticMemory(
+            br.com.assistentezap.personalization.RoomPhoneticStore(database.phonetics()), lexicon, enabled = { !demoMode },
+        ).also { m -> appScope.launch { runCatching { m.load() } } }
+    }
+    val contactMatcher by lazy { ContactMatcher(lexicon, phoneticMemory) }
     val demoMessages = DemoMessageStore()
 
     // ---- Fase 03: notificações reais ----
@@ -229,6 +235,7 @@ class AppGraph(private val appContext: Context) {
             isAudioPlaying = { audioOps.playing },
             signal = { haptics.startSignal() },
             takeQueued = { notificationQueue.takeAll() },
+            learning = phoneticMemory,
             healthIssues = {
                 // Conexão real do serviço (logo após abrir o app ela pode levar ~1 s): evita aviso falso.
                 if (!a11y.isConnected()) kotlinx.coroutines.withTimeoutOrNull(2_000) { while (!a11y.isConnected()) kotlinx.coroutines.delay(100) }

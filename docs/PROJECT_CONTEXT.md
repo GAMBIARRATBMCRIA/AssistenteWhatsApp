@@ -30,14 +30,14 @@ di/AppGraph.kt          composição manual de dependências
 core/                   Contracts.kt (tipos de contrato), Events.kt (Event, EventBus), AppDispatchers
 voice/asr/              AudioCapture, Vad, SpeechRecognizer(+SherpaRecognizer)
 voice/tts/              SpeechSynthesizer(+SherpaTts, AndroidTts), SpeechQueue (foco de áudio)
-nlu/                    Normalizer, Phonetics, Lexicon, UniversalCommands, ContactMatcher, RuleBasedInterpreter (implementa IntentInterpreter) [Kotlin puro; feito]
+nlu/                    Normalizer, Phonetics, Lexicon, UniversalCommands, ContactMatcher (+`PersonalSignals`: variantes validadas e uso, só recuperação/ordem), RuleBasedInterpreter (implementa IntentInterpreter) [Kotlin puro; feito]
 dialog/                 DialogManager, DialogState, ConversationContext, ActionExecutor
-personalization/        Lexicon, Aliases, CorrectionLog
+personalization/        Lexicon, Aliases, CorrectionLog, PhoneticMemory (memória fonética individual + uso de contatos; TD-22)
 notifications/          WhatsAppNotificationListener, NotificationParser, MessageStore, CallDetector
 whatsapp/               WhatsAppGateway (+supportsAudio), SwitchingGateway (demo×real), A11yWhatsAppGateway, ChatOpener, AudioOps, WhatsAppSelectors (RemoteInputReplier: Fase 05)
 accessibility/          AssistantAccessibilityService, A11yBridge (impl. de A11yGateway), UiNode, NodeFinder, ScreenDetector, KeyEventHub (GestureDispatcher: Fase 05)
 audio/                  PlaybackMonitor (AudioPlaybackCallback)
-data/                   Room (AppDatabase, DAOs), DataStore (Settings), SecureStore (Keystore)
+data/                   Room (AppDatabase v2, DAOs, `MIGRATION_1_2`), DataStore (Settings), SecureStore (Keystore)
 service/                AssistantService (foreground), BootReceiver, AssistantVoiceInteraction*
 ui/                     Compose: onboarding, settings, diagnostics
 diagnostics/            Logger (objeto, tag por módulo), LogRing (buffer em memória)
@@ -46,6 +46,7 @@ Regra de dependência: `nlu` não importa Android. `dialog` só conhece interfac
 
 ## Contratos centrais (definição completa em ARCHITECTURE.md §6)
 - `Utterance(text, mode: COMMAND|DICTATION, confidence?, durationMs)` — saída do ASR.
+- `ContactCandidate(contactId, score, learned)`: `learned` = o score veio de variante fonética aprendida; candidato aprendido nunca autoriza ação direta (nota < 0,9 e trava no diálogo).
 - `Interpretation(intent, entities, confidence, alternatives)` — saída do NLU. `entities.contact` sem candidatos = nome falado mas desconhecido (nunca usar a conversa selecionada no lugar).
 - Destinatário: candidato único com score < 0.9 → `AwaitingContactConfirm` ("Você quis dizer X?") antes de qualquer ação.
 - `QueuedNotices(BusyReason, messages)`: mensagens que chegam durante áudio/gravação/conversa viram um resumo único depois (PHASE_07 item 5).

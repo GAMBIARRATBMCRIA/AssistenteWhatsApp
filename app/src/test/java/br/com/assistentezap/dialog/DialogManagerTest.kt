@@ -11,7 +11,12 @@ import br.com.assistentezap.nlu.LexiconProvider
 import br.com.assistentezap.nlu.Normalizer
 import br.com.assistentezap.nlu.RuleBasedInterpreter
 import br.com.assistentezap.notifications.MessageStore
+import br.com.assistentezap.nlu.LearnedVariant
+import br.com.assistentezap.nlu.PersonalSignals
 import br.com.assistentezap.personalization.AliasWriter
+import br.com.assistentezap.personalization.InMemoryPhoneticStore
+import br.com.assistentezap.personalization.PhoneticLearning
+import br.com.assistentezap.personalization.PhoneticMemory
 import br.com.assistentezap.voice.asr.RecognizerEvent
 import br.com.assistentezap.voice.asr.SpeechRecognizer
 import br.com.assistentezap.voice.tts.SpeechEvent
@@ -89,18 +94,23 @@ class DialogManagerTest {
 
     private class Rig(
         val speech: FakeSpeech, val store: FakeStore, val gw: FakeGateway, val aliases: FakeAliases, val settings: FakeSettings, val dm: DialogManager,
+        val memory: PhoneticMemory? = null,
     )
 
     private fun rig(
         entries: List<LexiconEntry> = listOf(LexiconEntry(1, "Maria"), LexiconEntry(2, "João"), LexiconEntry(3, "Ana", listOf("Mainha"))),
         msgs: List<IncomingMessage> = demo,
         call: (() -> br.com.assistentezap.core.CallEvent?)? = null,
+        /** Liga a memória fonética real (armazenamento em memória), ligada ao matcher e ao diálogo. */
+        withMemory: Boolean = false,
     ): Rig {
         val lex = object : LexiconProvider { override fun entries() = entries }
-        val m = ContactMatcher(lex)
+        val mem = if (withMemory) PhoneticMemory(InMemoryPhoneticStore(), lex, clock = { now }) else null
+        val m = ContactMatcher(lex, mem ?: PersonalSignals.NONE)
         val speech = FakeSpeech(); val store = FakeStore(msgs); val gw = FakeGateway(); val al = FakeAliases(); val st = FakeSettings()
-        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, store, gw, al, st, clock = { now }, callInfo = call)
-        return Rig(speech, store, gw, al, st, dm)
+        val dm = DialogManager(RuleBasedInterpreter(m), m, lex, speech, NoRecognizer, store, gw, al, st, clock = { now }, callInfo = call,
+            learning = mem ?: PhoneticLearning.NONE)
+        return Rig(speech, store, gw, al, st, dm, mem)
     }
 
     private fun Rig.run(vararg utterances: String) = runBlocking { utterances.forEach { dm.handleText(it) } }
@@ -669,5 +679,127 @@ class DialogManagerTest {
         gw.history = ok()
         dm.handleText("Lê as mensagens de hoje da Maria")
         assertEquals("Nenhuma mensagem de hoje na conversa com Maria.", speech.said.last())
+    }
+
+    // ---------- memória fonética individual (PHONETIC_MEMORY.md): a variante só propõe, nunca autoriza ----------
+
+    private val gapMs = PhoneticMemory.EPISODE_GAP_MS + 1
+
+    @Test fun phonetic_retriesTeachASplitForm_andTheVariantOnlyEverProposes() {
+        val r = rig(listOf(LexiconEntry(1, "Nyelson"), LexiconEntry(2, "Maria")), emptyList(), withMemory = true)
+        val mem = r.memory!!
+        fun miss() = r.run("Manda mensagem para nee else dizendo oi")
+        fun retry() = r.run("Manda mensagem para Nyelson dizendo oi", "Cancela")
+
+        miss()
+        assertEquals("Não achei nee else nos seus contatos.", r.speech.said.last())
+        retry()
+        assertEquals("uma tentativa é só observação provisória", PhoneticMemory.OBSERVED, mem.all().single().status)
+        assertTrue(mem.variants().isEmpty())
+        miss()
+        assertEquals("observação provisória não muda a decisão", "Não achei nee else nos seus contatos.", r.speech.said.last())
+
+        now += gapMs // 2ª ocasião independente
+        retry()
+        miss()
+        retry()
+        assertEquals(PhoneticMemory.VALIDATED, mem.all().single().status)
+
+        r.run("Manda mensagem para nee else dizendo oi")
+        assertEquals("Você quis dizer Nyelson?", r.speech.said.last())
+        assertTrue(r.dm.state.value is DialogState.AwaitingContactConfirm)
+        assertTrue("variante aprendida nunca envia", r.gw.sent.isEmpty())
+        r.run("Sim")
+        assertEquals("Enviar mensagem escrita para Nyelson: Oi?", r.speech.said.last())
+        assertTrue("o 'sim' à variante não envia; só a confirmação final", r.gw.sent.isEmpty())
+        r.run("Pode enviar")
+        assertEquals(listOf("Nyelson" to "Oi"), r.gw.sent)
+        val v = mem.all().single()
+        assertEquals("aceitar a proposta da própria memória é uso, não prova", 1, v.uses)
+        assertEquals(0, v.confirmations)
+    }
+
+    @Test fun phonetic_retryOfADifferentRequest_orAfterTheWindow_isNotEvidence() {
+        val r = rig(listOf(LexiconEntry(1, "Nyelson"), LexiconEntry(2, "Maria")), emptyList(), withMemory = true)
+        r.run("Manda mensagem para nee else dizendo oi", "Lê as mensagens de Nyelson")
+        assertTrue("outra intenção", r.memory!!.all().isEmpty())
+        r.run("Manda mensagem para nee else dizendo oi")
+        now += DialogManager.RETRY_WINDOW_MS + 1
+        r.run("Manda mensagem para Nyelson dizendo oi")
+        assertTrue("fora da janela de 1 min", r.memory!!.all().isEmpty())
+    }
+
+    @Test fun phonetic_explicitCorrection_validatesAtOnce_andADenialSuspendsIt() {
+        val r = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Nonato")), emptyList(), withMemory = true)
+        val mem = r.memory!!
+        r.run("Manda mensagem para Nataã dizendo oi")
+        assertEquals("Você quis dizer Natan CTF?", r.speech.said.last())
+        r.run("Não, Nonato")
+        assertEquals("Enviar mensagem escrita para Nonato: Oi?", r.speech.said.last())
+        assertEquals(listOf(LearnedVariant(2, "nataan")), mem.variants())
+        assertEquals("CORRECTION", mem.all().single().origin)
+        r.run("Cancela")
+
+        r.run("Manda mensagem para Nataã dizendo oi")
+        assertEquals("Você quis dizer Nonato?", r.speech.said.last())
+        assertTrue(r.gw.sent.isEmpty())
+        r.run("Não")
+        assertEquals(PhoneticMemory.SUSPENDED, mem.all().single().status)
+        assertTrue("recusada, a variante sai da recuperação", mem.variants().isEmpty())
+        r.run("Cancela", "Manda mensagem para Nataã dizendo oi")
+        assertEquals("Você quis dizer Natan CTF?", r.speech.said.last())
+        assertTrue(r.gw.sent.isEmpty())
+    }
+
+    @Test fun phonetic_aCorrectionNeedsAnIndependentIdentification_notAWeakOrTiedOne() {
+        // "Não, Nonatu": o nome corrigido só chega por semelhança (0,8) → ainda vira pergunta, e nada é aprendido.
+        val weak = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Nonato")), emptyList(), withMemory = true)
+        weak.run("Manda mensagem para Nataã dizendo oi", "Não, Nonatu")
+        assertEquals("Você quis dizer Nonato?", weak.speech.said.last())
+        assertTrue(weak.memory!!.all().isEmpty())
+        // "Não, Natalia": duas Natalias empatam (0,9) → o nome corrigido não identifica ninguém, nada é aprendido.
+        val tied = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Natalia Souza"), LexiconEntry(3, "Natalia Dias")), emptyList(), withMemory = true)
+        tied.run("Manda mensagem para Nataã dizendo oi", "Não, Natalia")
+        assertEquals("Natalia Souza ou Natalia Dias?", tied.speech.said.last())
+        assertTrue(tied.memory!!.all().isEmpty())
+    }
+
+    @Test fun phonetic_confirmingABaseProposal_isOnlyProvisionalEvidence() {
+        val r = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Nonato")), emptyList(), withMemory = true)
+        r.run("Manda mensagem para Nataã dizendo oi", "Sim")
+        val v = r.memory!!.all().single()
+        assertEquals(1L, v.contactId)
+        assertEquals(PhoneticMemory.OBSERVED, v.status)
+        assertTrue(r.memory!!.variants().isEmpty())
+    }
+
+    @Test fun phonetic_usageOnlyReordersTheQuestion_neverTheDecision() {
+        val r = rig(listOf(LexiconEntry(1, "Natan Silva"), LexiconEntry(2, "Natan Costa")), emptyList(), withMemory = true)
+        r.run("Manda mensagem para Natan dizendo oi")
+        assertEquals("Natan Silva ou Natan Costa?", r.speech.said.last())
+        r.run("Cancela")
+        repeat(3) { runBlocking { r.memory!!.contactUsed(2) } }
+        r.run("Manda mensagem para Natan dizendo oi")
+        assertEquals("a pergunta continua sendo feita; só a ordem muda", "Natan Costa ou Natan Silva?", r.speech.said.last())
+        assertTrue(r.dm.state.value is DialogState.AwaitingChoice)
+        assertTrue(r.gw.sent.isEmpty())
+        r.run("O segundo")
+        assertEquals("Enviar mensagem escrita para Natan Silva: Oi?", r.speech.said.last())
+    }
+
+    @Test fun phonetic_choosingBetweenNamesWithTheSameFirstName_learnsNothing() {
+        val r = rig(listOf(LexiconEntry(1, "Natan Silva"), LexiconEntry(2, "Natan Costa")), emptyList(), withMemory = true)
+        r.run("Manda mensagem para Natan dizendo oi", "O segundo")
+        assertTrue("a escolha entre homônimos não vira popularidade", r.memory!!.all().isEmpty())
+        assertTrue(r.memory!!.usage(1) + r.memory!!.usage(2) > 0f) // só o uso, que apenas ordena
+    }
+
+    @Test fun phonetic_disabledMemory_changesNothingInTheDialog() {
+        val a = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Nonato")), emptyList())
+        val b = rig(listOf(LexiconEntry(1, "Natan CTF"), LexiconEntry(2, "Nonato")), emptyList(), withMemory = true)
+        val script = arrayOf("Manda mensagem para Nataã dizendo oi", "Não, Nonato", "Pode enviar")
+        a.run(*script); b.run(*script)
+        assertEquals(a.speech.said, b.speech.said)
+        assertEquals(a.gw.sent, b.gw.sent)
     }
 }

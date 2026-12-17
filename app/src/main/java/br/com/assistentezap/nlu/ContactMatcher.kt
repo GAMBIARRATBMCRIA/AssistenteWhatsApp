@@ -9,20 +9,57 @@ interface LexiconProvider {
     fun entries(): List<LexiconEntry>
 }
 
+/** Forma ouvida (normalizada, palavras separadas por espaço) que a memória fonética JÁ VALIDOU para um contato. */
+data class LearnedVariant(val contactId: Long, val form: String)
+
+/**
+ * Sinais individuais do usuário que só ajudam a RECUPERAR e ORDENAR candidatos (implementado em `personalization`).
+ * Nenhum deles prova identidade nem autoriza ação (ver PHONETIC_MEMORY.md).
+ */
+interface PersonalSignals {
+    /** Só variantes validadas e consistentes com o nome atual do contato; observações provisórias nunca aparecem aqui. */
+    fun variants(): List<LearnedVariant> = emptyList()
+    /** Uso recente do contato, com decaimento no tempo (≥ 0). Só desempata candidatos abaixo de [ContactMatcher.NO_TIEBREAK_FROM]. */
+    fun usage(contactId: Long): Float = 0f
+
+    companion object { val NONE: PersonalSignals = object : PersonalSignals {} }
+}
+
 /** Resolve um nome falado para contatos conhecidos. Apelidos explícitos valem como nome completo. */
-class ContactMatcher(private val lexicon: LexiconProvider) {
+class ContactMatcher(private val lexicon: LexiconProvider, private val signals: PersonalSignals = PersonalSignals.NONE) {
 
     data class Match(val start: Int, val end: Int, val candidates: List<ContactCandidate>)
 
-    /** [spoken] já normalizado (ex.: "maria silva"). Retorna até 3 candidatos com score ≥ MIN_SCORE. */
+    /**
+     * [spoken] já normalizado (ex.: "maria silva"). Retorna até 3 candidatos com score ≥ MIN_SCORE.
+     * Variante aprendida só entra se superar o nome cadastrado, fica abaixo de 0,9 (sempre confirma) e vem marcada `learned`.
+     * Empate de score abaixo de [NO_TIEBREAK_FROM] é desfeito pelo uso recente; nunca acima (homônimos/exatos).
+     */
     fun resolve(spoken: String): List<ContactCandidate> {
         val s = spoken.trim()
         if (s.isEmpty()) return emptyList()
         val sTokens = s.split(' ')
+        val learned = signals.variants().groupBy { it.contactId }
         return lexicon.entries().mapNotNull { e ->
-            val best = names(e).maxOfOrNull { scoreName(s, sTokens, it) } ?: 0f
-            if (best >= MIN_SCORE) ContactCandidate(e.contactId, best) else null
-        }.sortedByDescending { it.score }.take(3)
+            val base = names(e).maxOfOrNull { scoreName(s, sTokens, it) } ?: 0f
+            val viaVariant = learned[e.contactId]?.maxOfOrNull { scoreLearned(s, it.form) } ?: 0f
+            val best = maxOf(base, viaVariant)
+            if (best >= MIN_SCORE) ContactCandidate(e.contactId, best, learned = viaVariant > base) else null
+        }.sortedWith { a, b ->
+            val byScore = b.score.compareTo(a.score)
+            if (byScore != 0 || a.score >= NO_TIEBREAK_FROM) byScore else signals.usage(b.contactId).compareTo(signals.usage(a.contactId))
+        }.take(3)
+    }
+
+    /**
+     * Compara sequências de palavras sem depender da segmentação do ASR ("nee else" = "neeelse"). Só exato ou quase exato
+     * (≥ 0,85 de similaridade, forma com ≥ 6 letras); nunca generaliza por esqueleto de consoantes.
+     */
+    private fun scoreLearned(s: String, form: String): Float {
+        val a = s.replace(" ", ""); val b = form.replace(" ", "")
+        if (a.isEmpty() || b.isEmpty()) return 0f
+        if (a == b) return LEARNED_EXACT
+        return if (b.length >= LEARNED_NEAR_MIN_LEN && Phonetics.similarity(a, b) >= LEARNED_NEAR_SIM) LEARNED_NEAR else 0f
     }
 
     /**
@@ -40,7 +77,8 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
         } ?: 0f
     }
 
-    private fun names(e: LexiconEntry) =
+    /** Formas de nome do contato (nome, apelidos, sigla falada), normalizadas. */
+    internal fun names(e: LexiconEntry) =
         (listOf(e.displayName) + e.aliases + listOfNotNull(spokenAcronyms(e.displayName))).map { Normalizer.key(it) }.filter { it.isNotEmpty() }
 
     private fun scoreName(s: String, sTokens: List<String>, name: String): Float {
@@ -109,6 +147,14 @@ class ContactMatcher(private val lexicon: LexiconProvider) {
     companion object {
         const val MIN_SCORE = 0.6f
         const val FIND_THRESHOLD = 0.7f
+
+        /** Igual a `DialogManager.EXACT_SCORE`: de 0,99 para cima nada é desempatado por uso (grafia exata, homônimos). */
+        const val NO_TIEBREAK_FROM = 0.99f
+        /** Variante aprendida: sempre < 0,9 (`DialogManager.CERTAIN_SCORE`) e acima do melhor parecido fonético (0,85). */
+        const val LEARNED_EXACT = 0.88f
+        const val LEARNED_NEAR = 0.8f
+        private const val LEARNED_NEAR_SIM = 0.85f
+        private const val LEARNED_NEAR_MIN_LEN = 6
 
         /** Nome das letras em pt-BR (dado da língua, não lista de nomes). */
         private val LETTER_NAMES = mapOf(
