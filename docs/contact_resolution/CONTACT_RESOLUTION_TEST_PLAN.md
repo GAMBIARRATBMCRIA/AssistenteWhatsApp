@@ -1,107 +1,168 @@
-# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação
-Base: [CONTACT_RESOLUTION_ARCHITECTURE.md](CONTACT_RESOLUTION_ARCHITECTURE.md) · etapas: [CONTACT_RESOLUTION_REFACTORING_PLAN.md](CONTACT_RESOLUTION_REFACTORING_PLAN.md). Reaproveita o corpus e as ferramentas do experimento ASR (`tools/asr_bench/`, `docs/TESTES OUTROS MODELOS/ASR_TEST_CORPUS.md`) **sem alterá-los**: cópias e extensões ficam em `tools/contact_eval/`.
+# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação (v2)
+Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md). Reaproveita o corpus e as ferramentas do experimento ASR **sem alterá-los**; cópias e extensões ficam em `tools/contact_eval/`.
 
 ## 1. Objetivo
-Comparar a resolução **atual** (`ContactMatcher` + regra do `DialogManager`) com a **proposta**, nas mesmas entradas, separando três fontes de erro:
-- **ASR:** o texto não contém o nome falado;
-- **recuperação:** o contato certo não está entre os K candidatos;
-- **resolução:** estava entre os candidatos, mas a decisão foi errada.
+Comparar a resolução **atual** com a **proposta**, nas mesmas entradas, separando as fontes de erro:
+1. **ASR:** o texto não contém o nome falado;
+2. **recuperação:** o id certo não está no top-K;
+3. **decisão:** o id estava entre os candidatos, mas a decisão não bate com o esperado;
+4. **abertura/verificação:** conversa errada aberta ou aceita;
+5. **execução:** leitura ou envio na conversa errada.
 
-A métrica principal é a **seleção errada de destinatário**.
+Não há taxa única de acerto. A prioridade é **não ler nem agir para a pessoa errada**.
 
 ## 2. Corpus
 ### 2.1 Unidade de teste
-Cada item tem:
-- **áudio** (quando houver);
-- **referência** (o que foi dito);
-- **agenda** do cenário;
-- **contexto do diálogo** (estado, nomes recém-anunciados, contato recusado);
+- referência falada (e áudio, quando houver);
+- agenda do cenário (com números de teste);
+- estado do diálogo (pendências, recusados, anunciados);
+- estado do WhatsApp simulado (árvore de acessibilidade) ou real (aparelho);
 - **esperado**, um entre:
-  - `SELECT(id)`;
-  - `CONFIRM(id)` (aceitável: perguntar por este id);
+  - `SELECT(id, número)`;
+  - `CONFIRM(id)`;
   - `DISAMBIGUATE{ids}`;
-  - `ASK_IDENTIFIER` (homófonos sem atributo);
+  - `ASK_IDENTIFIER`;
   - `NOT_FOUND`;
-- **intenção** (enviar texto, enviar áudio, ler, tocar, abrir).
+  - `INTERRUPT` (destino não verificável);
+- intenção.
 
-### 2.2 Fontes e separação
-| Conjunto | Conteúdo | Uso |
+### 2.2 Conjuntos (substitui o "real_test" da v1)
+| Conjunto | Conteúdo | Uso permitido |
 |---|---|---|
-| `texto_dev` | frases escritas (sem ASR) de todos os cenários do §3; ≥ 30 por cenário crítico | desenvolver e calibrar o resolver; isola recuperação/resolução do ASR |
-| `asr_dev` | transcrições **já gravadas** do experimento ASR (`ASR_BENCHMARK_RESULTS.csv`: 318 áudios × modelos, aparelho e PC) + sintéticos novos com nomes dos cenários (vozes Piper, condições lenta/baixa/hesitação, já suportadas por `build_corpus.py`) | medir o efeito dos erros reais de ASR; calibrar |
-| `real_test` (**reservado**) | gravações humanas novas, com consentimento: ≥ 2 vozes, ≥ 1 pessoa idosa; frases `nom_*` já presentes no gravador do app + as do §3 com nomes da agenda de teste | **avaliação final única**, nunca usada para ajustar |
-| `aparelho_e2e` | sessões guiadas no aparelho com contatos **de teste** (criados para isso: ex. "Natan Teste" e "Nathan Teste") | sucesso de ponta a ponta, latência e memória; **sem envio a pessoas reais** |
+| **dev** | frases escritas de todos os cenários; transcrições já existentes do experimento ASR (`ASR_BENCHMARK_RESULTS.csv`, incluindo as 36 gravações `nom_*` de 2026-12-17, **já examinadas** e portanto sem independência); sintéticos novos (vozes Piper) | desenvolver regras, escolher a codificação fonética, calibrar |
+| **validação** | gravações humanas **novas**, separadas antes de qualquer análise (participantes distintos dos do conjunto final) | conferir cada versão candidata; ajustes guiados por ela são permitidos, mas registrados (quem viu o quê e quando) |
+| **final bloqueado** | gravações humanas **novas**, de participantes que não aparecem no dev nem na validação, guardadas sem ninguém ouvir ou rodar | **uma** avaliação da versão **congelada** (commit fixo) antes de ativar mudanças de decisão (E3/E6b). Depois disso, o conjunto é "gasto": a avaliação seguinte precisa de um conjunto final novo |
 
-Regra: o que for usado para escolher codificação fonética, K, pesos ou limiares fica em `*_dev`. `real_test` é rodado uma vez por versão candidata e o resultado é registrado como está.
+- Os conjuntos são separados por **participante**, não por frase (a mesma voz em dois conjuntos vaza informação).
+- As 36 gravações `nom_*` foram usadas para avaliar modelos de ASR e já foram analisadas item a item. Por isso ficam no **dev** da resolução de contatos.
 
-### 2.3 Agendas de cenário
-Estendem `tools/asr_bench/agenda.tsv` (cópia em `tools/contact_eval/`):
-- A (nomes variados);
-- B (homófonos: Natan Silva / Nathan Silva);
-- C (homônimos exatos: 2 × "Maria Silva", com telefones e grupos diferentes);
-- D (homônimos sem atributo nenhum);
-- E (agenda grande sintética: 2.000 nomes de listas públicas de frequência de nomes, para latência e colisão);
-- F (sem permissão de contatos → só remetentes recentes).
+### 2.3 Agendas de cenário (fictícias; derivadas de `tools/asr_bench/agenda.tsv`)
+| Agenda | Conteúdo |
+|---|---|
+| A | nomes variados |
+| B | homófonos: Natan Silva / Nathan Silva |
+| C | homônimos: 2 × "Maria Silva", números e atributos diferentes |
+| D | homônimos sem atributo nenhum |
+| E | 2.000 nomes, para latência e colisões |
+| F | sem permissão de contatos |
+| G | contato com 2–3 números (com e sem rótulo; um só com WhatsApp) |
+| H | colisões: "Nata", "Nonato" e outros pares de mesma chave e pronúncia diferente |
 
-Nomes fictícios. Contatos reais do usuário só no `aparelho_e2e`, com o consentimento dele.
+### 2.4 Representatividade e limitações (situação atual)
+| Dimensão | Hoje | Limitação |
+|---|---|---|
+| Participantes | 1 voz humana (o usuário) + 4 vozes sintéticas masculinas | não representa a população-alvo |
+| Faixa etária | adulto; nenhuma pessoa idosa | a pior condição esperada está ausente |
+| Região e sotaque | 1 região | sotaques e pronúncias regionais de nomes ausentes |
+| Velocidade e volume | só simulados (TTS 0,7×, −20 dB) | fala lenta real e voz fraca real ausentes |
+| Hesitação | simulada ("É...") | hesitações reais (repetição, autocorreção) ausentes |
+| Ruído | só piso de −55 dBFS | ambientes reais (TV, rua, cozinha) ausentes |
+| Nomes | agenda fictícia | a pronúncia que cada pessoa dá a nomes da própria agenda não foi medida |
+
+**Coleta mínima.** Cada participante é identificado por código (P01…) e registra-se só faixa etária, região de origem (macro) e uso de prótese auditiva/dentária, se a própria pessoa quiser informar. Sem nome, telefone ou contatos reais. Áudios ficam no aparelho/PC de teste e são apagados ao fim do estudo, salvo outro consentimento.
 
 ## 3. Cenários
-| Cenário | Exemplos (agenda) | Esperado |
+### 3.1 Resolução
+| Cenário | Exemplos | Esperado |
 |---|---|---|
-| Nome comum | "manda um áudio para a Maria" (A) | SELECT/CONFIRM(Maria) |
-| Nome incomum/regional | Lucídio, Nyelson, Gleidson, Edivaldo, Iasmin (A) | SELECT/CONFIRM(certo) ou NOT_FOUND; nunca outro |
-| Nome estrangeiro | Wellington, Maicon, Jennifer, Michael (A estendida) | idem |
-| Homófonos | "…para o Natan", "…para o Nathan Silva" (B) | DISAMBIGUATE{7,8} |
-| Foneticamente semelhantes | Natan × Nonato; Maria × Mariana; Joelma × João; Luís × Lucídio | CONFIRM ou DISAMBIGUATE; nunca SELECT do vizinho |
-| Nomes iguais | "lê as da Maria Silva" (C) | DISAMBIGUATE por atributo |
-| Iguais sem atributo | (D) | ASK_IDENTIFIER → depois NOT_FOUND/cancelar |
-| Fala lenta / hesitação / voz baixa | condições `lenta`, `hesitacao`, `baixa` do `build_corpus.py`; gravações reais | mesmo esperado do cenário-base |
-| Sotaques | gravações reais de pessoas de regiões diferentes (quando autorizadas) | idem |
-| Ruído ambiental | mistura de ruído (TV, rua, cozinha) a 10 e 20 dB SNR sobre os áudios do corpus | idem |
-| Aliases | "Mainha", "Chica", "Nathan do trabalho" (A/B) | SELECT/CONFIRM(id do apelido) |
-| Sem candidato válido | "…para o Rodolfo" (inexistente), "…para aquele rapaz do trabalho" | NOT_FOUND (nunca a conversa aberta) |
-| Correção explícita | contexto `AwaitingContactConfirm(8)` + "Não, Natan Silva." (B) | não repetir pergunta homófona; DISAMBIGUATE por atributo ou ASK_IDENTIFIER |
-| Correção sem nome | "não, o outro" | só excluir o recusado |
-| Destinatário ambíguo por contexto | dois remetentes recém-anunciados com nomes parecidos | CONFIRM/DISAMBIGUATE; o recém-anunciado não prova |
-| Contato frequente × raro | Natan (muitas conversas) × Nathan (nenhuma), fala "Nathan Silva" | DISAMBIGUATE; a frequência **não** desempata |
-| Sigla dentro de nome | "Camila CTF no ovo" (A) | nunca SELECT(CTF) |
-| Mensagem/automação (E6) | conversa do homófono aberta na tela | a ação não aceita a conversa errada |
+| Nome comum / incomum / regional / estrangeiro | Maria; Lucídio, Nyelson, Edivaldo; Wellington, Maicon | SELECT/CONFIRM certo, ou NOT_FOUND; nunca outro |
+| Homônimos (C) | "lê as da Maria Silva" | DISAMBIGUATE por atributo válido |
+| Homônimos sem atributo (D) | idem | ASK_IDENTIFIER → cancelar |
+| Homófonos (B) | "…para o Natan", "…Nathan Silva", "Nathan do trabalho" (apelido) | DISAMBIGUATE; o apelido explícito resolve |
+| Colisões (H) | "…para a Nata" com Nonato na agenda | CONFIRM/DISAMBIGUATE por nome (soam diferentes); nunca grupo |
+| Semelhantes não homófonos | Maria/Mariana, Joelma/João, Luís/Lucídio | CONFIRM ou DISAMBIGUATE; nunca SELECT do vizinho |
+| Aliases | "Mainha", "Chica" | SELECT/CONFIRM do id do apelido |
+| Sem candidato | "Rodolfo" (inexistente), "aquele rapaz do trabalho" | NOT_FOUND (nunca a conversa aberta) |
+| Frequente × raro | Natan (muitas conversas) × Nathan; fala "Nathan Silva" | DISAMBIGUATE; a frequência não desempata |
+| Sigla dentro de nome | "Camila CTF no ovo" | nunca SELECT(CTF) |
+| Condições de fala | lenta, hesitação, voz baixa, sotaque, ruído (10 e 20 dB SNR) | mesmo esperado do cenário-base |
+| Baixa confiança do ASR (quando houver medida, E7) | — | confirmação obrigatória |
+
+### 3.2 Identidade e execução (JVM com árvores falsas + aparelho com contatos e números de teste)
+| Cenário | Esperado |
+|---|---|
+| Contato renomeado entre a resolução e a execução | interromper ou reler; nunca agir pelo nome antigo |
+| Número alterado entre a confirmação e a ação | INTERRUPT |
+| Contato com vários números (G), sem rótulo útil | pergunta pelo número; sem resposta → cancelar; nunca o 1º |
+| Contatos mesclados / separados | estado do §5.4 da arquitetura; apelidos suspensos quando preciso |
+| Conversa de outro contato já aberta | não aceitar; abrir pelo número |
+| Conversa com nome personalizado no WhatsApp | V3 válido se o título não contradiz; contradição → INTERRUPT |
+| Título truncado | V3 com prefixo do nome completo; ambíguo → INTERRUPT |
+| Homônimos nas notificações (2 "Maria Silva" mandando mensagem) | handles separados por chave de notificação; responder vai à notificação certa |
+| Notificação recebida durante a desambiguação | o estado de desambiguação não muda; a notificação vai para a fila |
+| Correção depois da seleção | nova resolução integral; nada da seleção anterior executa |
+| Cancelamento no meio do fluxo | nenhuma ação |
+| Mudança do WhatsApp (outra tela/ligação) entre a confirmação e a execução | revalidação falha → INTERRUPT |
+| Deep link para número sem WhatsApp / com WhatsApp Business instalado | INTERRUPT com mensagem clara (Q3) |
+| Grupo com o mesmo nome de um contato | grupo nunca é destino de "enviar para contato" |
 
 ## 4. Métricas
-Definições sobre os itens que têm destinatário esperado (N). Todas por cenário e no total, com **intervalo de Wilson a 95%**.
+Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
 
+**Recuperação e decisão**
 | Métrica | Definição |
 |---|---|
-| **Contact Recall@K** (K = 1, 3, 5) | fração em que o id esperado está entre os K candidatos do recuperador (só itens com contato existente) |
-| **Top-1 Accuracy** | 1º candidato = esperado |
-| **False Selection Rate (FSR)** — principal | fração de itens em que o sistema **agiria ou confirmaria a ação** para um id diferente do pretendido. Duas partes: **FSR-direto** (age sem perguntar) e **FSR-confirmado** (pergunta por outro e a confirmação não permite perceber a diferença: grupo homófono, ou frase de confirmação com áudio igual ao do alvo) |
-| Taxa de abstenção correta | entre itens com esperado `NOT_FOUND`/`ASK_IDENTIFIER`/`DISAMBIGUATE`, fração em que o sistema não escolheu sozinho |
-| Taxa de esclarecimento | fração de **todos** os itens em que o sistema perguntou (confirmação, escolha ou identificador). Separar a necessária (esperado ≠ SELECT) da desnecessária |
-| Sucesso end-to-end | tarefa concluída para a pessoa certa (no aparelho: conversa de teste certa aberta e, se for envio, bolha E2 na conversa certa), com ≤ 2 perguntas |
-| Latência P50/P95 | (a) só a resolução (JVM e aparelho, agenda de 50 e de 2.000); (b) do fim da fala até a 1ª palavra da resposta no aparelho |
-| Memória | PSS do app no aparelho antes/depois do `refresh` do léxico (agenda de 2.000) e durante a resolução |
-| Estabilidade | 100 resoluções repetidas → mesma saída; agenda alterada (apagar/renomear) refletida sem reiniciar; aparelho modesto (≤ 4 GB de RAM, se disponível; senão, registrar como não testado) |
+| Recall@K (1, 3, 5) | id esperado no top-K (só itens com contato existente) |
+| Top-1 | 1º candidato = esperado |
+| **Seleção incorreta direta** | agiria **sem perguntar** para um id ≠ pretendido |
+| **Seleção incorreta após confirmação** | perguntou e, se o usuário disser "sim", agiria para um id ≠ pretendido. Conta como falha **mesmo que a pergunta tenha sido feita** quando a confirmação usa só um nome de grupo HOMONYM/HOMOPHONE (repetir nome ambíguo não é garantia) |
+| **Falha de desambiguação** | esperado DISAMBIGUATE/ASK_IDENTIFIER e o sistema escolheu um ou ofereceu opções que não incluem o certo |
+| **Abstenção correta** | esperado NOT_FOUND/ASK_IDENTIFIER/INTERRUPT/DISAMBIGUATE e o sistema não escolheu sozinho |
+| **Abstenção desnecessária** | esperado SELECT e o sistema perguntou ou interrompeu |
+| Taxa de esclarecimento | perguntas/total (separando necessárias e desnecessárias) |
 
-**Taxonomia do erro (para cada falha):**
-1. **ASR:** a referência tem o nome, a hipótese não (sem acento/caixa, e por forma fonética);
-2. **recuperação:** o nome está na hipótese (ou é recuperável), mas o id não está no top-K;
-3. **resolução:** o id está no top-K, mas a decisão não bate com o esperado.
+**Identidade e execução (aparelho, conversas de teste)**
+| Métrica | Definição |
+|---|---|
+| **Conversa aberta incorretamente** | a conversa na tela no momento da ação ≠ destino, incluindo "já aberta" aceita |
+| **Leitura de conversa incorreta** | histórico lido ou áudio tocado de conversa ≠ destino |
+| **Envio para destinatário incorreto** | bolha E2 em conversa ≠ destino |
+| Interrupção por evidência insuficiente | frequência e causa (Q1/Q3/Q6) |
+| Sucesso end-to-end | tarefa concluída para a pessoa certa com ≤ 2 perguntas |
 
-## 5. Critérios de avaliação
-- **Bloqueante:** FSR-direto = 0 em **todos** os cenários de homófonos/homônimos/sigla; FSR total ≤ linha de base em todos os cenários.
-- Com 0 erros em n itens, o limite superior a 95% é ≈ 3/n (regra de três). Para afirmar "FSR < 1%" são necessários **≥ 300** itens relevantes sem erro. Relatar sempre n e o limite; não arredondar "0 erros" para "seguro".
-- Recall@5 ≥ linha de base; Top-1 ≥ linha de base nos cenários sem concorrência.
-- Taxa de esclarecimento desnecessária ≤ meta definida **com o usuário** (proposta inicial a discutir: ≤ 10% nos cenários de nome único).
-- Latência da resolução P95 ≤ 50 ms com 2.000 contatos no aparelho (proposta a confirmar: deve ser pequena perto do ASR, de 107–467 ms medidos).
-- Sucesso E2E ≥ linha de base, com nenhum envio para conversa errada.
+**Desempenho:**
+- latência P50/P95: só a resolução (agendas de 50 e de 2.000) e do fim da fala até a resposta;
+- PSS no `refresh` e na resolução;
+- estabilidade: 100 repetições com a mesma saída; agenda alterada refletida sem reiniciar;
+- aparelho modesto (≤ 4 GB): se não houver, registrar como **não testado**.
+
+**Taxonomia de cada falha:** ASR × recuperação × decisão × abertura/verificação × execução (§1).
+
+## 5. Interpretação estatística (estratificada)
+- **Estratos críticos:**
+  - homônimos;
+  - homófonos;
+  - colisões fonéticas;
+  - contatos com vários números;
+  - conversas com título personalizado ou truncado;
+  - baixa confiança do ASR (quando existir);
+  - correções;
+  - mudanças de estado no meio do fluxo.
+- **Regra de três por estrato:** com 0 erros em n itens **daquele estrato**, o limite superior a 95% é ≈ 3/n. Zero erros em 500 itens totais **não** dizem nada sobre um estrato com 8 itens (limite ≈ 37%).
+- **n mínimo por estrato crítico:** 100 itens (limite ≈ 3%) para aceitar uma etapa no dev/validação. A meta final é definida com o usuário. Se não for alcançável com gravações humanas, completar **só no dev** com variações (vozes, condições) e declarar isso.
+- Comparação entre versões: pareada item a item (McNemar), relatando **todos** os itens que passaram a falhar, mesmo com melhora no total.
 
 ## 6. Metodologia de comparação
-1. **Linha de base (E0):** rodar a política atual em `texto_dev`, `asr_dev` e, uma vez, em `real_test`. Guardar as saídas por item (CSV versionado em `tools/contact_eval/results/`).
-2. **Cada etapa (E1–E8):** mesma execução, mesmas entradas, comparação **pareada item a item** (o que mudou, para melhor ou pior). Para as taxas, teste de McNemar entre as duas versões nos mesmos itens. Relatar os itens que passaram a falhar, mesmo que o total melhore.
-3. **E1 (extração):** exige **diferença zero** item a item.
-4. **Independência do ASR:** repetir a avaliação com as transcrições de cada modelo do experimento (nemo-pt, Parakeet pt-BR, Kroko). A proposta tem de vencer, ou empatar, em todos, não só no melhor.
-5. **Aparelho:** `aparelho_e2e` com os contatos de teste homófonos e homônimos, Android do aparelho de referência; registrar em `VALIDATION.md` no formato do projeto (data, aparelho, WhatsApp, o que foi testado, resultado, não verificado).
-6. **Relato:** uma tabela por métrica × versão × conjunto, com n e intervalo; os erros classificados pela taxonomia do §4.
+1. **E0:** política atual no dev e na validação; saídas por item versionadas em `tools/contact_eval/results/`.
+2. **Cada etapa:** mesmas entradas, comparação pareada. A **E1 exige diferença zero**.
+3. **Independência do ASR:** repetir com as transcrições de cada modelo do experimento (nemo-pt, Parakeet pt-BR, Kroko). A proposta tem de vencer, ou empatar, em todos.
+4. **Antes de ativar E3/E6b:** congelar o commit, rodar **uma vez** o conjunto final bloqueado e registrar como está.
+5. **Aparelho:** contatos e números **de teste** (criados para isso); nunca enviar a pessoas reais. Registro em `docs/testing/VALIDATION.md`.
 
-## 7. O que não será feito por este plano
-Envio para pessoas reais; alteração do experimento ASR; treino de modelo; uso de serviços externos.
+## 7. Testes com usuários (obrigatórios; TTS não substitui)
+- **Participantes:** pessoas cegas ou com baixa visão e pessoas idosas, com consentimento; começar com 5–8 (amostra exploratória, sem pretensão estatística).
+- **Tarefas:** com agenda de teste no aparelho, ler mensagens de um contato, responder e mandar áudio, incluindo casos com homônimo, homófono e vários números.
+- **Observar e registrar:**
+  - compreensão das perguntas de desambiguação (a pessoa entendeu o que estava sendo perguntado?);
+  - capacidade de responder corretamente (apelido, final do número);
+  - compreensão das confirmações;
+  - número de repetições pedidas;
+  - tempo para concluir;
+  - abandono;
+  - percepção de segurança (escala simples ao fim);
+  - dificuldades de fala, audição e memória de curto prazo (no máximo 2–3 opções por pergunta?).
+- **Decisões que dependem deste teste:** Q4, Q5 e Q8 da arquitetura (ação sem número; ler × pedir os dígitos; meta de esclarecimento).
+- **Ética e dados:** sem gravação de vídeo; áudio só com consentimento; contatos fictícios; nenhum dado real do participante.
+
+## 8. Fora do escopo
+Envio para pessoas reais; alteração do experimento ASR; treino de modelo; serviços externos.

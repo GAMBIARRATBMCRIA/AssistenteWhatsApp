@@ -1,74 +1,79 @@
-# CONTACT_RESOLUTION_RESEARCH_MATRIX — técnicas estudadas × AssistenteZap
-Base: [CONTACT_RESOLUTION_ARCHITECTURE.md](CONTACT_RESOLUTION_ARCHITECTURE.md). Data: 2026-12-17.
+# CONTACT_RESOLUTION_RESEARCH_MATRIX — técnicas estudadas × AssistenteZap (v2)
+Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · etapas citadas: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md).
 
-**Como ler:**
-- "Resultado publicado" é o que os autores relatam, no idioma, dataset e modelo **deles**. Não é previsão para este app (pt-BR, offline, Sherpa 1.13.8, voz de pessoas cegas e idosas).
-- A leitura dos trabalhos foi feita pelo resumo e pela página de cada um; os textos completos não foram lidos. Números não confirmados no texto completo estão marcados como "segundo o resumo".
-- **[API]** = verificado na API Kotlin do `sherpa-onnx-1.13.8.aar`. **[M]** = medido no experimento ASR de 2026-12-16/17.
+## Níveis de evidência (usados em todas as linhas)
+| Nível | Significado | Exemplo |
+|---|---|---|
+| **N1** | medido **no aplicativo/aparelho** de referência | latência do nemo-pt no M55 |
+| **N2** | validado experimentalmente em **corpus local**, fora do app (PC, harness) | hotwords no PC com o NLU real |
+| **N3** | sustentado por publicação ou documentação técnica, **não reproduzido** aqui | ganhos relatados em inglês/chinês |
+| **N4** | hipótese técnica ainda não testada | usar `ysProbs` como confiança |
 
-## 1. Capacidades reais do ASR, por modelo (§7 do pedido)
-Camada: R = runtime Sherpa; M = modelo; A = app.
+Regras de leitura:
+- Resultados N3 são do idioma, dataset e modelo **dos autores** e não se transferem para pt-BR, Android offline e voz de pessoas idosas.
+- Os trabalhos foram lidos pelo resumo e pela página; o texto completo não foi lido. Números marcados "segundo o resumo".
+- Referências não localizadas ficam marcadas como **não verificadas**.
 
-| Recurso | NeMo CTC (`nemo-pt`, produção) | Parakeet TDT (v3 / fine-tune pt-BR) | Kroko PT (Zipformer2 streaming) | Whisper (só comparador) |
+## 1. Capacidades do ASR por modelo
+Legenda: [API] = conferido na API Kotlin do AAR 1.13.8 com `javap` (N1 quanto à **existência** do recurso; o comportamento só vale onde houver medição).
+
+| Recurso | NeMo CTC (produção) | Parakeet TDT (v3 / pt-BR) | Kroko (Zipformer2 streaming) | Whisper (comparador) |
 |---|---|---|---|---|
-| N-best | não existe na API [API] | não existe [API] | não existe [API] | não no sherpa; whisper.cpp tem beam, mas a CLI/API mostram só a melhor hipótese |
-| Lattice | não | não | não | não |
-| Score acústico por token | não exposto (`OfflineRecognizerResult` sem probabilidade) [API]; exigiria mudar o JNI/runtime | não exposto [API] | **sim**: `OnlineRecognizerResult.ysProbs` [API]; utilidade como confiança não medida | não no sherpa |
-| Score de LM | não há LM | não há LM no `OfflineRecognizerConfig` [API] | `OnlineLMConfig` existe (RNN-LM, shallow fusion) [API]; não há LM pt-BR disponível → pesquisa | — |
-| Timestamps de tokens | campo `timestamps` existe [API]; preenchimento para NeMo CTC não verificado | `timestamps` + `durations` (TDT) [API]; não verificado no app | `timestamps` [API] | — |
-| Hotwords / contextual biasing | **não**: a doc do sherpa diz só transducer + `modified_beam_search` | **sim** [M]: `hotwordsFile`/`hotwordsScore`, e **por fala** com `createStream(hotwords)` [API]; precisa do `bpe.vocab` (o do v3 serve para o fine-tune pt-BR) [M]; custo +~10% de latência no PC [M] | em tese sim (transducer); o pacote não tem o modelo/vocabulário BPE → não testado | não no sherpa; whisper.cpp tem "prompt inicial" (outro mecanismo, não testado) |
-| Shallow fusion | não | não na API offline | só via `OnlineLMConfig` (sem LM pt-BR) | — |
-| CTC com grafo FST (HLG) | só `OnlineCtcFstDecoderConfig` (**streaming**) na API Kotlin [API]. Para CTC offline, exigiria mudar o runtime/JNI **e** construir o grafo (léxico + LM) fora do aparelho. Grafo dinâmico por usuário no aparelho → pesquisa | n/a | n/a (é transducer) | n/a |
-| 2ª passagem | possível no app (decodificar de novo o mesmo áudio), mas o CTC não tem viés: a 2ª passagem daria o mesmo texto | possível: decodificar de novo **só o trecho do nome** com hotwords fortes. Exige os timestamps do trecho (não verificados) | possível em tese | — |
-| Recuperação fora do lattice (Serrino) | impossível como publicada (não há lattice nem hipóteses fonêmicas) | idem | idem | idem |
-| Spotting de palavra-chave | `KeywordSpotter` existe [API], mas exige um modelo KWS (transducer streaming); compatibilidade com Kroko não verificada | — | ver ao lado | — |
-| Memória / latência no aparelho [M] | +197 MB, p50 107 ms | +1 GB, p50 264–346 ms | +246 MB, p50 396 ms | small: +796 MB, p50 1,97 s (TD-04) |
+| N-best / lattice | não existe [API] | não existe [API] | não existe [API] | não no sherpa |
+| Score por token | não exposto [API] | não exposto [API] | `ysProbs` existe [API]; **não é confiança calibrada**: nenhuma correlação com erro foi medida (N4) | — |
+| LM / shallow fusion | não | não na API offline [API] | `OnlineLMConfig` existe [API]; não há LM pt-BR (N4) | — |
+| Hotwords | **não** (doc do sherpa: só transducer + `modified_beam_search`; N3) | **sim**: medido no PC com o NLU real (N2): nomes 72% → 82% (pt-BR), mas **seleção incorreta direta 1 → 6**; não medido no aparelho | transducer, mas o pacote não tem vocabulário BPE; não testado (N4) | não |
+| CTC com FST | só `OnlineCtcFstDecoderConfig` (streaming) [API]; para CTC offline exigiria mudar o runtime/JNI e montar o grafo (N4) | n/a | n/a | n/a |
+| 2ª passagem / trecho do nome | possível no app, mas sem viés o resultado seria o mesmo (N4) | possível com hotwords no trecho; exige timestamps, não verificados (N4) | idem (N4) | — |
+| Desempenho no aparelho | +197 MB, p50 106–107 ms (N1) | +~1 GB; p50 264 ms (v3), 325–346 ms (pt-BR) (N1) | +236–246 MB, p50 360–396 ms (N1) | small: p50 1,97 s (N1, TD-04) |
+| Acerto de contato no `real_final` (1 voz, 36 frases) | 21/31 (N1) | 24/31 (v3), 26/31 (pt-BR) (N1) | 24/31 (N1) | — |
+| Homófonos no `real_final` | perguntou 3/3, por escrever errado (N1) | agiu direto 3/3 (N1) | agiu direto 3/3 (N1) | — |
 
-**Consequência:** a resolução precisa funcionar só com o texto. Hotwords e `ysProbs` são complementos que dependem do modelo escolhido no benchmark.
+**CTC × transducer:** o tipo do modelo decide o que é possível em viés contextual (hotwords só em transducer). Mas nenhum dos dois resolve homofonia: a ambiguidade está na agenda, não no áudio (N1: os transducers escreveram "Natan" quando a fala era "Nathan").
 
 ## 2. Matriz das técnicas
-Prioridade: **P1** = experimentar já, sem depender do ASR · **P2** = depois do benchmark de ASR · **P3** = exige pesquisa adicional · **✗** = incompatível hoje.
+Prioridade: **P1** = pode entrar nas etapas E0–E6 (sem depender do ASR, sem treino) · **P2** = só após o benchmark de ASR e experimento próprio (E7) · **P3** = exige pesquisa adicional · **✗** = incompatível hoje.
 
-| Técnica | Estudo de referência | Problema resolvido | Arquitetura exigida | Compatibilidade com o AssistenteZap | Custo computacional | Treino? | Offline? | Prior. | Limitações / evidência ausente |
-|---|---|---|---|---|---|---|---|---|---|
-| LM de classe com contatos inseridos no grafo do decodificador | Aleksic et al., ICASSP 2015 (só a referência bibliográfica confirmada); McGraw et al., ICASSP 2016 (arXiv 1603.03185): contatos do usuário injetados no grafo em tempo de execução, no aparelho | nomes raros fora do vocabulário | decodificador com LM/WFST e classes (sistema híbrido ou CTC+FST) | **✗ hoje**: NeMo CTC offline sem FST na API Kotlin; Parakeet sem LM. Exigiria runtime novo (ex.: decodificador com HLG offline) e grafos montados no aparelho | médio (compor grafo por usuário) | não para o LM de classe; o modelo acústico teria de se adequar | sim | P3 | Sistemas de 2015–16 (híbridos/LSTM, inglês, Google). Sem evidência para pt-BR/CTC NeMo |
-| Shallow fusion de 1ª passada + **de-biasing na 2ª passada** | Gourav et al., ICASSP 2021 (arXiv 2102.07739): segundo o resumo, até 16% no conteúdo personalizado na 1ª passada e ~14% a mais com o de-biasing | viés sem estragar o resto; controle de falso positivo | E2E com beam search + reescore | parcial: o equivalente prático de 1ª passada são as hotwords do Parakeet. O "de-biasing" pode ser imitado no app: decodificar com e sem viés e exigir confirmação quando o nome só aparece com viés | +1 decodificação (~+100–350 ms no aparelho [M]) | não | sim | P2 | Alexa, inglês, dados internos. O nosso teste mostrou o risco: com hotwords, o envio errado subiu de 1 para 6 [M] |
-| Árvore de reforço de frases (phrase boosting) em transducer/CTC | Bataev et al., "TurboBias 2.0" (arXiv 2608.21343, NVIDIA): grafo de reforço sem caixa, listas por fluxo, streaming; segundo o resumo, F-score contextual 62,2 → 81,7 no Earnings22. Antecessor TurboBias (arXiv 2508.07014) cobre CTC, transducer e AED, no NeMo | nomes do usuário reconhecidos sem treino | NeMo (GPU, batches); a ideia equivalente no sherpa = hotwords por fala | conceitualmente = `createStream(hotwords)` do sherpa (transducer). A implementação do TurboBias para CTC está no NeMo (Python/GPU), **não** no sherpa → não utilizável no Android sem portar | baixo no sherpa (transducer) | não | sim | P2 | Inglês/médico, GPU. Não há evidência de que a variante CTC do TurboBias exista no sherpa-onnx |
-| Adaptador contextual com pronúncia (fonemas + texto) | Pandey et al., "PROCTER", ICASSP 2023 (arXiv 2303.17131): RNN-T com embedding fonêmico do contexto; segundo o resumo, 7% de WER em nomes de dispositivos (zero-shot) | nomes com grafia rara ou pronúncia diferente da grafia | módulo neural treinado acoplado ao RNN-T, com dicionário de pronúncias | **✗**: exige treinar o adaptador e mudar a arquitetura do modelo; o sherpa não tem esse módulo | baixo na inferência | **sim** (adaptador) | sim | P3 | Inglês; fora do alcance sem pipeline de treino. **Aproveitável a ideia:** guardar pronúncia/forma falada junto do nome, como já faz a sigla falada |
-| Desambiguação contrastiva de entidades com fonemas | He et al., "PARCO" (arXiv 2509.04357): encoder fonêmico, perda contrastiva (InfoNCE) entre entidades parecidas, filtragem hierárquica; Conformer AED; AISHELL-1 e inglês | homófonos e entidades com vários tokens | AED treinado com codificador de contexto | **✗** para o modelo (treino). **Aproveitável a ideia:** tratar entidades foneticamente próximas como **concorrentes explícitas** → os grupos de homófonos do resolver | — | sim | sim | P3 (modelo) / **P1 (ideia no resolver)** | Chinês/inglês; o ganho do modelo não se transfere |
-| Tokenização de subpalavras guiada pela pronúncia, para CTC | Lei et al. (Apple; arXiv 2310.09988, out/2023): tokenizações extras das entidades a partir da pronúncia + viés contextual + normalização do prior | personalizar **CTC** para nomes | CTC com mecanismo de viés (grafo) + G2P | **✗ hoje**: o NeMo CTC no sherpa não tem viés. Se um dia houver grafo/viés para CTC, a ideia de gerar várias formas de cada nome serve | baixo | não para o modelo; precisa de G2P | sim | P3 | Inglês; depende de algo que o runtime não tem |
-| Recuperação de entidades fora do lattice | Serrino et al., Interspeech 2019 (Google): subgrafos do lattice → hipóteses fonêmicas → inserir entidades próximas; segundo o resumo, WER de lattice 11,5 → 4,9% em entidades; "compacto para rodar no aparelho" | nome que **não aparece** na transcrição | lattice + hipóteses fonêmicas por intervalo de tempo | **✗** como publicada (sem lattice). **Aproveitável:** recuperação fonética **sobre o texto** (o que o `ContactMatcher` já faz) e, se houver timestamps, decodificar de novo o trecho | baixo/médio | não | sim | P1 (versão sobre texto) / P3 (com áudio) | Precisa de lattice; inglês |
-| Correção de entidades pós-ASR por similaridade fonética + textual | "Gandikota et al. (2026)" **não localizado**. Próximos encontrados: PED-NEC (arXiv 2508.20700, recuperação de entidades pela semelhança do **áudio** + correção de texto); arXiv 2603.16411 (correção pós-ASR com LLM, 8–46% de E-WER segundo o resumo) | nome transcrito errado | recuperador fonético + corretor; os recentes usam LLM | sim, a versão **sem LLM** (TD-06): é o `ContactMatcher` + `Phonetics` v2. Com LLM: ✗ (sem LLM no MVP, memória) | baixo sem LLM | não | sim | **P1** | A referência pedida não foi encontrada; não usar números dela |
-| Módulo semântico multilíngue com voz (wayfinding) | "Ceylan et al. (2026)" **não localizado** (nenhum resultado com esse título/autor) | — | — | não avaliado | — | — | — | — | Pedir a referência exata (DOI/arXiv) antes de usar |
-| Personalização no aparelho com fala sintetizada (TTS) | Sim et al. (Google; arXiv 1912.09251, 2019): fine-tuning no aparelho para nomes, com TTS gerando áudio dos nomes; segundo o resumo, recall de nomes 64,4% (corrigindo só nomes) e 73,5% | nomes do usuário | E2E com treino no aparelho | **✗** para treino (o pedido proíbe). **Aproveitável sem treino [H]:** usar o TTS da produção (Piper) para **detectar homófonos** (áudio idêntico com síntese determinística; já medido para Natan/Nathan) e para gerar áudio de teste dos nomes de cada usuário no corpus | geração ~0,3–1 s por nome no aparelho (fora da fala; em segundo plano) | treino ✗ / detecção não | sim | **P1** (detecção) | Áudio idêntico no TTS ≠ pronúncia idêntica da pessoa: serve como **suficiente** para declarar homofonia, não como necessário |
-| Viés com entidades em vetores latentes (hiper-rede) | Taguchi et al., "BaLEEN" (arXiv 2609.36913, set/2026): LM e ASR congelados, Perceiver comprime as palavras-chave, injeção no encoder; CTC; fala sintética; segundo o resumo, −8,7% de palavras-chave perdidas | viés em **CTC** sem mexer no modelo base | hiper-rede treinada + acesso às camadas internas do encoder | **✗ hoje**: exige treinar a hiper-rede, exportar um ONNX com ponto de injeção e mudar o runtime. Interessante para o NeMo CTC, mas é pesquisa | zero na inferência com vieses pré-calculados (segundo os autores) | sim (hiper-rede, uma vez, fora do aparelho) | sim | P3 | Recente, sem replicação encontrada; dados sintéticos |
-| Normalização fonética pt-BR para nomes | `metaphonebr` (Ipea, pacote R; regras públicas; preserva a vogal final); Metaphone-ptBR (Launchpad); estudo UFSM 2017 (Soundex/Metaphone adaptados × Levenshtein) | grafias diferentes, mesmo som | função de codificação em Kotlin puro | **sim**: porte sem dependência; comparar com o `Phonetics.key` atual no corpus | desprezível | não | sim | **P1** | Feitos para **pareamento de cadastros**, não para erros de ASR; a adequação tem de ser medida |
-| Interface de voz offline para cegos | Oumard, Kreimeier e Götzelmann, PETRA 2022: assistente offline avaliado com 7 participantes cegos/baixa visão; os participantes não perceberam limitação por ser offline | requisitos de acessibilidade | — | requisitos já seguidos (offline, privacidade). Reforça: perguntas curtas, atributos falados com clareza, não sobrecarregar a memória auditiva (oferecer no máximo 2–3 opções por vez) | — | — | sim | P1 (requisito) | Amostra pequena; não trata de contatos homófonos |
+| Técnica | Referência (verificada?) | Problema | Arquitetura exigida | Compatível? | Custo | Treino? | Offline? | Evidência | Prior. | Limitações |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Recuperação fonética sobre o texto + decisão com abstenção | prática já no código (`ContactMatcher`) | nome transcrito com outra grafia | recuperador + política | sim | desprezível | não | sim | N1 (comportamento atual medido) | **P1** | o recall depende da codificação (E5) |
+| Grupos de homônimos/homófonos + desambiguação por atributo | ideia análoga à de concorrentes explícitos do PARCO (arXiv 2509.04357, verificada), aqui **sem** modelo | escolha automática insegura | regra no resolver + dados da agenda | sim | desprezível | não | sim | N1 para o problema (agiu direto 3/3); **N4 para a solução** (não implementada) | **P1** | depende de atributos disponíveis e válidos |
+| Identidade pelo número + verificação da conversa | prática de engenharia; sem estudo de referência | conversa errada aberta/aceita | contratos de destino + gateway | parcial: limitada pelo que o WhatsApp expõe (Q1–Q3, Q6) | baixo | não | sim | N1 para o problema (título 0,92 aceito, lido no código); **N4 para o deep link como evidência** (Q3) | **P1** | sem identificador da conversa aberta |
+| Codificação fonética pt-BR | `metaphonebr` (Ipea, CRAN, verificada); Metaphone-ptBR (Launchpad, verificada); estudo UFSM 2017 (verificado, só o resumo) | grafias diferentes, mesmo som; colisões | função em Kotlin | sim (porte) | desprezível | não | sim | **N3** para pareamento de cadastros; **N4** para erros de ASR em pt-BR | **P1** (comparar na E5) | feito para pareamento, não para fala; colisão ≠ homofonia |
+| TTS como indicador de indistinguibilidade | adaptação própria; Sim et al. 2019 usa TTS para **treino** (arXiv 1912.09251, verificada) | confirmação que não diferencia | síntese determinística do Piper | sim | ~0,3–1 s por nome (estimativa, N4) | não | sim | **N1**: áudio idêntico para 3 pares com a voz miro-high | **P1** (só como sinal) | mostra que **a voz** não diferencia; **não prova** homofonia nem o contrário |
+| LM de classe / contatos no grafo | Aleksic et al. 2015 (ICASSP, verificada só a referência); McGraw et al. 2016 (arXiv 1603.03185, verificada) | nomes raros | decodificador com LM/WFST | ✗ hoje (sem FST offline na API) | médio | não p/ o LM | sim | N3 (inglês, sistemas 2015–16) | P3 | runtime novo |
+| Shallow fusion + de-biasing na 2ª passada | Gourav et al. 2021 (arXiv 2102.07739, verificada); até 16% e +14% no conteúdo personalizado, segundo o resumo | viés sem falso positivo | beam + reescore | parcial (hotwords do Parakeet) | +1 decodificação | não | sim | N3; **N2 contrário**: hotwords sem de-biasing aumentaram a seleção incorreta | P2 | não recomendar só por existir |
+| Phrase boosting (TurboBias / TurboBias 2.0) | Bataev et al. (arXiv 2508.07014 e 2608.21343, verificadas) | viés por usuário | NeMo/GPU; equivalente conceitual = hotwords por fala | só a ideia (o código é NeMo/Python) | baixo no sherpa | não | sim | N3 (inglês/médico, GPU) | P2 | sem implementação no sherpa |
+| Adaptador com pronúncia (PROCTER) | Pandey et al. 2023 (arXiv 2303.17131, verificada); 7% de WER zero-shot, segundo o resumo | grafia × pronúncia | adaptador treinado no RNN-T | ✗ | baixo | **sim** | sim | N3 | P3 | treino; inglês |
+| Desambiguação contrastiva (PARCO) | He et al. 2025 (arXiv 2509.04357, verificada) | homófonos/entidades parecidas | AED treinado | ✗ (modelo) | — | **sim** | sim | N3 (chinês/inglês) | P3 | só a ideia é aproveitada (linha 2) |
+| Tokenização guiada por pronúncia p/ CTC | Lei et al. (arXiv 2310.09988, out/2023, verificada; o "2024" do pedido não foi confirmado) | CTC personalizado | CTC com viés + G2P | ✗ (sem viés CTC no sherpa) | baixo | não | sim | N3 | P3 | depende do runtime |
+| Recuperação fora do lattice | Serrino et al., Interspeech 2019 (verificada); WER de lattice 11,5 → 4,9%, segundo o resumo | nome ausente da transcrição | lattice + fonemas | ✗ (sem lattice) | baixo/médio | não | sim | N3 | P3 | — |
+| Correção pós-ASR de entidades | "Gandikota et al. 2026": **não verificada** (não localizada). Próximos: PED-NEC (arXiv 2508.20700), correção com LLM (arXiv 2603.16411), ambos verificados | nome transcrito errado | recuperador; os recentes usam LLM | sim **sem LLM** (TD-06) | baixo | não | sim | N3 (próximos) | P1 (= linha 1) | sem números da referência pedida |
+| Módulo semântico para wayfinding | "Ceylan et al. 2026": **não verificada** (não localizada) | — | — | não avaliado | — | — | — | — | — | pedir DOI/arXiv |
+| Viés latente (BaLEEN) | Taguchi et al. (arXiv 2609.36913, verificada); −8,7% de palavras-chave perdidas, segundo o resumo | viés em CTC | hiper-rede treinada + injeção no encoder | ✗ hoje | ~0 na inferência, segundo os autores | **sim** (fora do aparelho) | sim | N3 (fala sintética) | P3 | sem replicação |
+| Confiança do ASR (`ysProbs`, probabilidades) | — | saber quando duvidar | probabilidades expostas | só Kroko [API] | baixo | não | sim | **N4** | P2 | precisa de correlação medida com erros reais antes de qualquer uso |
+| Interface de voz offline para cegos | Oumard, Kreimeier e Götzelmann, PETRA 2022 (verificada); 7 participantes | requisitos | — | requisitos seguidos | — | — | sim | N3 (amostra pequena) | P1 (requisito) | não trata de contatos |
 
-## 3. Prontas para experimentar × exigem pesquisa
-**Prontas (P1, sem depender do ASR, sem treino):**
-1. Grupos de homófonos/homônimos no léxico + desambiguação por atributo (ideia do PARCO aplicada a regras).
-2. Codificação fonética pt-BR com vogais e várias formas (comparar com `metaphonebr` e com a atual).
-3. Detecção de homofonia pelo TTS (síntese determinística, áudio idêntico) para os pares já suspeitos.
-4. Recuperação fonética sobre o texto, com top-K maior e evidências separadas.
-5. Calibração dos limiares com corpus rotulado.
+## 3. O que está pronto × o que exige pesquisa
+**Pronto para implementar** (P1; a evidência do **problema** é N1; a da **solução** será medida nas etapas):
+1. `ContactResolver` com abstenção;
+2. grupos HOMONYM/HOMOPHONE, com colisões tratadas à parte;
+3. atributos pelos 6 critérios;
+4. identidade pelo número, com verificação V2/V3;
+5. comparação de codificações pt-BR no corpus local (E5).
 
-**Depois do benchmark (P2):** hotwords por fala (Parakeet), com a regra "nome vindo do viés confirma"; de-biasing imitando a 2ª passada; uso de `ysProbs` (Kroko) como confiança.
+**Depois do benchmark e de experimento próprio** (P2): hotwords com regra de confirmação e de-biasing; `ysProbs` só se correlacionar com erros.
 
-**Exigem pesquisa (P3):** LM de classe/FST para CTC, BaLEEN, PROCTER/PARCO como modelo, 2ª passagem acústica restrita ao trecho do nome, KWS para nomes, LM pt-BR para shallow fusion.
+**Pesquisa** (P3): LM de classe/FST para CTC, BaLEEN, PROCTER/PARCO como modelos, 2ª passagem acústica, LM pt-BR.
 
 ## 4. Fontes
 - Sherpa-ONNX, hotwords: https://k2-fsa.github.io/sherpa/onnx/hotwords/index.html
-- Aleksic et al. 2015 (ICASSP, pp. 5172–5175): https://dblp.org/rec/conf/icassp/AleksicAEKCM15.html
-- McGraw et al. 2016: https://arxiv.org/abs/1603.03185
+- Aleksic et al. 2015: https://dblp.org/rec/conf/icassp/AleksicAEKCM15.html · McGraw et al. 2016: https://arxiv.org/abs/1603.03185
 - Gourav et al. 2021: https://arxiv.org/abs/2102.07739
-- Bataev et al. TurboBias 2.0: https://arxiv.org/pdf/2608.21343 · TurboBias: https://arxiv.org/abs/2508.07014
-- Pandey et al. PROCTER: https://arxiv.org/abs/2303.17131
-- He et al. PARCO: https://arxiv.org/abs/2509.04357
-- Lei et al.: https://arxiv.org/abs/2310.09988
+- TurboBias: https://arxiv.org/abs/2508.07014 · TurboBias 2.0: https://arxiv.org/pdf/2608.21343
+- PROCTER: https://arxiv.org/abs/2303.17131 · PARCO: https://arxiv.org/abs/2509.04357 · Lei et al.: https://arxiv.org/abs/2310.09988
 - Serrino et al. 2019: https://www.isca-archive.org/interspeech_2019/serrino19_interspeech.html
 - PED-NEC: https://arxiv.org/abs/2508.20700 · correção pós-ASR com LLM: https://arxiv.org/abs/2603.16411
-- Sim et al. 2019: https://arxiv.org/abs/1912.09251
-- Taguchi et al. BaLEEN: https://arxiv.org/pdf/2609.36913
-- metaphonebr: https://cran.r-project.org/web/packages/metaphonebr/readme/README.html · estudo UFSM: https://sol.sbc.org.br/index.php/erbd/article/download/3035/2997
+- Sim et al. 2019: https://arxiv.org/abs/1912.09251 · BaLEEN: https://arxiv.org/pdf/2609.36913
+- metaphonebr: https://cran.r-project.org/web/packages/metaphonebr/readme/README.html · UFSM 2017: https://sol.sbc.org.br/index.php/erbd/article/download/3035/2997 · Metaphone-ptBR: https://launchpad.net/metaphoneptbr
 - Oumard et al. 2022: https://dblp.uni-trier.de/rec/conf/petra/OumardKG22.html

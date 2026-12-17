@@ -198,3 +198,11 @@ Lacunas que esta fase cobre: ativação (itens 2–3), retomada da escuta (item 
 - PC: Whisper (Sherpa e whisper.cpp base/small) pior em todas as métricas (melhor: whisper.cpp small WER 33%, p50 2,5 s no PC) → não testado no aparelho. Hotwords (só PC): pt-BR nomes 72% → 82%, mas execução para pessoa errada 1 → 6.
 - Instalado (`install -r`, mesma chave; acessibilidade seguiu ligada) com `AsrExpActivity`, `--es asrmodel` e frases `nom_*` no gravador. Configuração de ASR do app **não alterada** (nemo-pt). Logcat antes: `docs/testing/logs/logcat_antes_asrexp_20261217_001027.txt`. JVM 130/130, golden 220/220, ASR-robustez 24/25.
 - Não verificado: vozes idosas/femininas reais, teste ao vivo com microfone usando Parakeet/Kroko, hotwords no aparelho, aparelho de pior caso (KL-21).
+
+## 2026-12-17 · ASR `real_final` (36 gravações novas do usuário, frases `nom_*`) · aparelho SM-M556B, processo isolado
+- Gravação: 1 voz (usuário), 2,0–3,6 s, RMS médio −39 dBFS. Rodado **uma vez** nos 4 modelos, sem nenhum ajuste; NLU real com a agenda de teste. Detalhes por item: `docs/TESTES OUTROS MODELOS/ASR_BENCHMARK_RESULTS.csv` (origem `aparelho-real_final`).
+- WER / nomes / contato (32 sem homófonos) / intenção / comando completo / p50–p95: **nemo-pt (padrão) 22,4% / 17 de 37 / 21 de 31 / 31 de 32 / 22 de 32 / 106–128 ms** · Parakeet pt-BR 13,5% / 26 / 26 / 31 / 27 / 325–379 ms · Kroko 21,5% / 24 / 24 / 28 / 22 / 360–481 ms · Parakeet v3 15,6% / 26 / 24 / 30 / 24 / 246–314 ms.
+- Homófonos h02–h04 (esperado: perguntar): os 3 transducers agiram direto para Natan Silva em 3 de 3, inclusive em "Nathan Silva" e "Nathan do trabalho"; o nemo-pt perguntou em 3 de 3 (por escrever o nome errado). Confirma o KL-27 com voz real.
+- n29: os 4 modelos ouviram "Ana" (sem "Paula") → mensagem para Ana; provável fala/gravação, não ASR. É envio de texto (tem confirmação final).
+- Latência: a 1ª execução saiu 2–3× mais lenta no nemo-pt e no Parakeet pt-BR (bateria a ~45 °C); repetida: transcrições idênticas, latência normal (valores acima). Transcrições estáveis entre 2 passadas em todos (36/36).
+
