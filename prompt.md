@@ -1,167 +1,461 @@
-# EXPERIMENTO TÉCNICO — COMPARAÇÃO DE MODELOS ASR PARA O ASSISTENTEZAP
+# ANÁLISE ARQUITETURAL E PROPOSTA DE REFATORAÇÃO — IDENTIFICAÇÃO INTELIGENTE DE CONTATOS NO ASSISTENTEZAP
 
-## Objetivo
+## 1. CONTEXTO E PAPEL
 
-Antes de investir em novas correções no modelo ASR atual (`nemo-pt`), quero comparar alternativas que possam oferecer melhor reconhecimento de fala em português brasileiro, especialmente nomes próprios e comandos falados naturalmente.
+Atue como arquiteto de software sênior, especialista em ASR offline, processamento de linguagem natural, reconhecimento de entidades nomeadas, sistemas de diálogo e tecnologias assistivas.
 
-O público-alvo inclui pessoas cegas e idosos. Portanto, a qualidade do reconhecimento precisa ser avaliada considerando fala lenta, baixa intensidade, hesitações, pausas, variações de pronúncia e diferentes características vocais.
+Você está trabalhando no AssistenteZap, um aplicativo Android desenvolvido para permitir que pessoas cegas, idosas ou com dificuldades de interação visual utilizem o WhatsApp por comandos de voz.
 
-O funcionamento deve permanecer completamente offline.
+O projeto já possui uma implementação funcional em desenvolvimento. Não trate o sistema como um projeto novo. Sua tarefa é investigar a arquitetura existente e propor melhorias fundamentadas, preservando o que funciona e identificando oportunidades reais de refatoração.
 
-**Nesta etapa, o objetivo é experimentar modelos e obter evidências para escolher o melhor. Não substituir definitivamente o reconhecedor de produção.**
+**Nesta etapa, não implemente alterações no código.** Primeiro, produza um diagnóstico técnico e uma proposta arquitetural suficientemente detalhada para orientar uma implementação posterior.
 
-## 1. Modelos candidatos
+## 2. PROBLEMA CENTRAL
 
-Investigue e prepare testes com:
+O reconhecimento de nomes de contatos é um dos pontos mais críticos do AssistenteZap.
 
-### A. Modelo atual — referência
-- NeMo `nemo-pt`, FastConformer híbrido, ramo CTC, INT8.
-- Utilizar exatamente a configuração atual do projeto.
-- Registrar WER, acerto de nomes, latência e consumo de memória.
+Exemplos:
+- O usuário diz "Nathan Silva", mas o ASR reconhece "Natan Silva".
+- O usuário diz "Lucídio", mas o ASR reconhece "Luiz".
+- O usuário menciona um nome incomum que não está adequadamente representado no vocabulário do modelo.
+- Dois contatos possuem nomes foneticamente idênticos, como "Nathan" e "Natan".
+- O usuário corrige explicitamente uma identificação anterior.
+- O sistema encontra vários contatos foneticamente semelhantes e não consegue determinar qual foi mencionado.
 
-### B. NVIDIA Parakeet TDT 0.6B v3
-- Investigar o modelo multilíngue com suporte a português.
-- Verificar a integração com a versão efetivamente utilizada do Sherpa-ONNX.
-- Priorizar a variante INT8.
-- Verificar memória, latência e viabilidade no Android.
-- Avaliar especialmente a diferença entre português europeu e brasileiro.
+O problema não é exclusivamente de reconhecimento acústico. Precisamos separar:
 
-### C. Kroko ASR
-- Investigar o modelo comunitário português disponível para execução local.
-- Verificar licença, tamanho, suporte a Android e dependências.
-- Verificar se pode ser executado diretamente com ONNX Runtime.
-- Não presumir compatibilidade com Sherpa-ONNX.
-- Avaliar desempenho real em português brasileiro.
+1. O que o usuário efetivamente pronunciou.
+2. O que o ASR conseguiu reconhecer.
+3. Quais contatos são candidatos plausíveis.
+4. Qual candidato possui evidências suficientes para ser selecionado.
+5. Quando o sistema deve admitir incerteza e solicitar esclarecimento.
 
-### D. Whisper multilingual via whisper.cpp
-- Testar `base` e `small`.
-- Utilizar implementação nativa compatível com Android.
-- Manter o idioma configurado como português.
-- Considerar o resultado da avaliação anterior do projeto, que descartou Whisper, mas verificar se a configuração atual apresenta alguma vantagem.
+A prioridade absoluta é evitar a seleção e o envio de mensagens para contatos incorretos.
 
-Não adicionar modelos indiscriminadamente. Se algum candidato for incompatível, inviável ou tiver licença inadequada, documentar o motivo e não gastar tempo tentando forçar sua integração.
+## 3. ESTADO ATUAL DO PROJETO
 
-## 2. Arquitetura dos experimentos
+Investigue o código real antes de assumir que estas informações continuam atualizadas.
 
-Criar um mecanismo temporário de seleção de reconhecedor.
+A documentação anterior indicava:
 
-Todos os modelos devem receber exatamente os mesmos arquivos de áudio, com o mesmo pré-processamento, taxa de amostragem e condições de teste.
+- Android com Kotlin.
+- Sherpa-ONNX 1.13.8.
+- ASR NeMo FastConformer híbrido, ramo CTC, INT8.
+- VAD Silero.
+- TTS Piper pt-BR.
+- NLU baseado em regras.
+- `RuleBasedInterpreter` e `UniversalCommands`.
+- `ContactMatcher` com normalização, fonética e distância de edição.
+- `CompositeLexicon` com contatos e aliases.
+- `AliasEntity` e `CorrectionEntity`.
+- `DialogManager` responsável por parte significativa da lógica de diálogo.
+- `AppGraph` responsável pela composição de dependências e parte da orquestração.
 
-Preservar a interface existente do `SpeechRecognizer` sempre que possível.
+O projeto está passando por um experimento separado de comparação de modelos ASR. Outros modelos estão sendo avaliados.
 
-Se um modelo exigir outro runtime, criar um adaptador isolado, sem alterar os módulos de diálogo, NLU, personalização ou WhatsApp.
+**Não presuma que o NeMo CTC continuará sendo o modelo de produção.** A arquitetura proposta deve ser independente do modelo ASR sempre que tecnicamente possível.
 
-Não modificar o fluxo de produção para acomodar experimentalmente um modelo.
+Não altere nem interfira no experimento de comparação dos modelos.
 
-## 3. Corpus de avaliação
+## 4. PESQUISA CIENTÍFICA COMO BASE
 
-Utilizar as gravações existentes do projeto e ampliar o corpus com frases naturais.
+Considere criticamente as seguintes linhas de pesquisa e seus respectivos trabalhos:
 
-Priorizar:
+### A. Contextual Biasing e personalização do ASR
 
-- Nomes próprios reais, com consentimento.
-- Nomes foneticamente semelhantes.
-- Nomes com grafias diferentes e pronúncia igual.
-- Nomes incomuns e regionais.
-- Sobrenomes.
-- Siglas.
-- Frases completas de envio, leitura e reprodução de áudio.
-- Fala lenta, pausas, hesitações e variações de volume.
-- Vozes de pessoas idosas, quando houver gravações autorizadas.
+- Aleksic et al. (2015) — Improved Recognition of Contact Names in Voice Commands.
+- McGraw et al. (2016) — Personalized Speech Recognition on Mobile Devices.
+- Gourav et al. (2021) — Personalization Strategies for End-to-End Speech Recognition Systems.
+- Bataev et al. (2026) — TurboBias 2.0: Streaming Context-Biasing for Production-Efficient ASR Systems.
 
-Incluir frases como:
+Investigue:
+- Shallow fusion.
+- Contextual biasing.
+- Inserção de vocabulário personalizado.
+- Modelos de linguagem específicos do usuário.
+- Calibração de recompensas para nomes de contatos.
+- Segunda passagem de de-biasing.
+- Controle de falsos positivos.
 
-- "Manda um áudio para o Natan."
-- "Quero ouvir o que a Maria mandou."
-- "Vê as mensagens do Lucídio."
-- "Manda uma mensagem para o CTF."
-- "Responde para aquele rapaz do trabalho."
-- "Escuta o segundo áudio que a Ana mandou hoje."
+### B. Representações fonéticas e reconhecimento de entidades
 
-Separar gravações usadas para experimentação das gravações reservadas para avaliação final. Não ajustar configurações repetidamente sobre o mesmo conjunto e depois apresentar os resultados como uma avaliação independente.
+- Pandey et al. (2023) — PROCTER: Pronunciation-Aware Contextual Adapter for Personalized Speech Recognition in Neural Transducers.
+- He et al. (2025) — PARCO: Phoneme-Augmented Robust Contextual ASR via Contrastive Entity Disambiguation.
+- Lei et al. (2024) — Personalization of CTC-Based End-to-End Speech Recognition Using Pronunciation-Driven Subword Tokenization.
 
-## 4. Métricas obrigatórias
+Investigue:
+- Representações fonêmicas.
+- Pronúncias alternativas.
+- Desambiguação contrastiva.
+- Recuperação de entidades foneticamente próximas.
+- Normalização de probabilidades.
+- Controle de entidades concorrentes.
 
-Para cada modelo, registrar:
+### C. Recuperação fonética pós-reconhecimento
 
-1. WER.
-2. Taxa de acerto de nomes próprios.
-3. Taxa de identificação correta do contato após a resolução contextual.
-4. Acurácia das intenções.
-5. Taxa de comandos completos reconhecidos corretamente.
-6. Latência média e percentis P50/P95.
-7. Pico de RAM.
-8. Tamanho dos arquivos do modelo.
-9. Tempo de inicialização.
-10. Estabilidade em sessões repetidas.
+- Serrino et al. (2019) — Contextual Recovery of Out-of-Lattice Named Entities in Automatic Speech Recognition.
+- Gandikota et al. (2026) — Real-Time Correction of Named Entities in Speech Transcriptions.
+- Ceylan et al. (2026) — A Multilingual Speech-Driven Semantic Input Module for University Indoor Wayfinding.
 
-Separar os erros de transcrição dos erros de resolução de contato.
+Investigue:
+- Recuperação de entidades que não apareceram na transcrição original.
+- Hipóteses fonêmicas.
+- Lattices e alternativas de reconhecimento.
+- Recuperação de candidatos.
+- Similaridade fonética combinada com similaridade textual.
+- Segunda passagem especializada em entidades.
 
-Um modelo pode transcrever um nome com grafia diferente e ainda permitir a identificação correta do contato. Isso precisa ser contabilizado separadamente.
+### D. Personalização offline
 
-## 5. Teste específico de nomes homófonos
+- Sim et al. (2019) — Personalization of End-to-End Speech Recognition on Mobile Devices for Named Entities.
+- Taguchi et al. (2026) — BaLEEN: Biasing with Latent Encoded Entities for Context-Aware ASR.
 
-Investigar o caso:
+Avalie o que pode ser aproveitado sem treinamento de modelos no aparelho.
+
+### E. Acessibilidade
+
+- Oumard et al. (2022) — Implementation and Evaluation of a Voice User Interface with Offline Speech Processing for People Who Are Blind or Visually Impaired.
+
+Considere os requisitos de privacidade, funcionamento offline, autonomia e compreensão auditiva.
+
+**Importante:** não reproduza percentuais dos estudos como se fossem garantias para o AssistenteZap. Verifique as arquiteturas, idiomas, datasets, condições experimentais e limitações. Diferencie resultados publicados de hipóteses de aplicação ao projeto.
+
+Não invente capacidades do Sherpa-ONNX, dos modelos ou das bibliotecas. Consulte a documentação técnica e, quando possível, o código-fonte das versões efetivamente utilizadas.
+
+## 5. OBJETIVO ARQUITETURAL
+
+Avalie a viabilidade de evoluir o subsistema atual para um mecanismo de recuperação e resolução de entidades de contato.
+
+Considere como referência conceitual as seguintes responsabilidades:
+
+### 5.1. Lexicon centralizado
+
+Uma fonte única de informações sobre contatos, contendo:
+
+- Identificador interno estável.
+- Nome oficial.
+- Nome normalizado.
+- Variantes fonéticas.
+- Aliases explícitos.
+- Pronúncias personalizadas, quando disponíveis.
+- Sobrenome.
+- Informações contextuais úteis e autorizadas.
+- Metadados de origem e confiança.
+
+Verifique como `CompositeLexicon` e os repositórios atuais podem ser aproveitados.
+
+O léxico não deve depender de telas específicas, como `ConversationScreen`.
+
+### 5.2. PhoneticEncoder
+
+Responsabilidade conceitual:
+
+- Gerar representações fonéticas de nomes.
+- Normalizar variações ortográficas.
+- Permitir múltiplas pronúncias.
+- Considerar particularidades fonéticas do português brasileiro.
+- Permitir pronúncias personalizadas.
+
+Avalie algoritmos e bibliotecas viáveis em Android/Kotlin.
+
+Não escolha automaticamente um algoritmo como Soundex ou Metaphone sem demonstrar sua adequação ao português brasileiro.
+
+### 5.3. ContactCandidateRetriever
+
+Responsabilidade conceitual:
+
+Recuperar candidatos por diferentes mecanismos:
+
+- Correspondência textual.
+- Similaridade fonética.
+- Distância de edição.
+- Variantes de pronúncia.
+- Contextual biasing, quando disponível.
+- Alternativas ou hipóteses do ASR.
+- Contexto da conversa.
+- Aliases aprendidos.
+
+A recuperação deve priorizar recall suficiente para não descartar prematuramente o contato correto.
+
+### 5.4. ContactResolver
+
+Responsabilidade conceitual:
+
+Combinar evidências e classificar candidatos.
+
+Considere:
+- Compatibilidade fonética.
+- Compatibilidade textual.
+- Evidência acústica.
+- Confiança do ASR, se disponível.
+- Alternativas de reconhecimento.
+- Contexto da intenção.
+- Histórico de correções.
+- Quantidade de candidatos concorrentes.
+- Margem de confiança entre primeiro e segundo candidatos.
+
+Investigue estratégias de pontuação, calibração e fusão de evidências.
+
+Não invente valores de confiança nem limiares arbitrários. Proponha como calibrá-los com um corpus de avaliação.
+
+O componente deve permitir três resultados:
+
+1. Candidato suficientemente sustentado.
+2. Múltiplos candidatos que precisam de desambiguação.
+3. Nenhum candidato confiável.
+
+### 5.5. ContactDisambiguator
+
+Responsabilidade conceitual:
+
+Resolver ambiguidades utilizando informações que realmente diferenciem os contatos.
+
+Considere:
+- Sobrenome.
+- Apelido.
+- Grupos compartilhados.
+- Conversas recentes.
+- Histórico de interação.
+- Número de telefone, apresentado parcialmente.
+- Outras informações disponíveis e autorizadas.
+
+Não use informações contextuais como prova automática de identidade.
+
+Se dois contatos forem homófonos e não houver outro atributo diferenciador, o sistema deve admitir a incerteza e solicitar outro identificador.
+
+### 5.6. Aprendizado por correção
+
+Investigue como aproveitar `AliasEntity`, `CorrectionEntity`, `AliasWriter` e os mecanismos de personalização existentes.
+
+O sistema deve distinguir:
+
+- Correção explícita de um nome.
+- Variação de pronúncia.
+- Erro do ASR.
+- Homofonia verdadeira.
+- Correção ambígua.
+
+Não transforme toda correção em alias automaticamente.
+
+Não confunda aprendizado de aliases e pronúncias com treinamento dos pesos do modelo ASR.
+
+## 6. REQUISITO CRÍTICO: SEGURANÇA DA IDENTIDADE
+
+Considere este cenário:
 
 Assistente: "Você quer enviar para Nathan Silva?"
 
 Usuário: "Não, Natan Silva."
 
-Verificar:
-- Se o ASR produz a grafia correta.
-- Se existem hipóteses alternativas disponíveis.
-- Se o contexto e a agenda ajudam a resolver o contato.
-- Se a resposta falada permite ao usuário perceber a diferença.
+Assistente: "Certo, vou usar Natan Silva."
 
-Não considerar uma confirmação auditiva válida quando o TTS pronuncia duas grafias de maneira indistinguível.
+O problema é que Nathan e Natan podem ser homófonos. A confirmação falada do nome não necessariamente permite que uma pessoa cega perceba a diferença ortográfica.
 
-Propor um mecanismo de desambiguação que utilize informações adicionais do contato, como apelidos e grupos compartilhados, quando disponíveis.
+A arquitetura deve impedir que a simples repetição ou confirmação de um nome homófono seja considerada evidência suficiente de identidade.
 
-Se não houver informação suficiente, o sistema deve pedir outro identificador. Não deve escolher um destinatário por aproximação fonética.
+Regras obrigatórias:
 
-## 6. Teste no aparelho
+1. Uma correção explícita deve invalidar a seleção anterior quando indicar rejeição.
+2. A nova identificação deve ser resolvida novamente.
+3. O sistema deve procurar atributos auditivamente diferenciadores.
+4. A confirmação deve utilizar atributos que realmente diferenciem os candidatos.
+5. Se não houver diferenciação, deve solicitar outro identificador.
+6. Não deve inventar sobrenomes, grupos ou relações.
+7. Não deve escolher automaticamente o candidato mais provável quando a evidência for insuficiente.
+8. O envio deve continuar condicionado à confirmação final do destinatário.
 
-Os modelos finalistas devem ser testados no dispositivo Android de referência.
+Analise também ataques de ambiguidade acidental: um contato frequente não pode ser escolhido apenas porque é mais frequente.
 
-Avaliar:
-- Funcionamento completamente offline.
-- Consumo real de memória.
-- Tempo de reconhecimento.
-- Aquecimento.
-- Estabilidade.
-- Interferência com TTS e demais componentes.
-- Capacidade de liberar memória após o reconhecimento.
+## 7. INTEGRAÇÃO COM O ASR
 
-Não assumir que resultados obtidos no computador representam o desempenho no celular.
+Investigue especificamente as capacidades reais dos modelos e runtimes utilizados ou em avaliação.
 
-## 7. Entregáveis
+Verifique:
 
-Produzir:
+- Disponibilidade de N-best.
+- Disponibilidade de lattices.
+- Scores acústicos.
+- Scores de linguagem.
+- Timestamp de tokens.
+- Hotwords.
+- Contextual biasing.
+- Shallow fusion.
+- Decodificação CTC com grafos FST.
+- Possibilidade de segunda passagem.
+- Recuperação de entidades fora do lattice.
+- Custo de memória e processamento.
 
-- `ASR_MODEL_COMPARISON.md`: comparação técnica e resultados.
-- `ASR_BENCHMARK_RESULTS.csv`: resultados por gravação e modelo.
-- `ASR_TEST_CORPUS.md`: corpus utilizado e organização dos testes.
-- `ASR_INTEGRATION_RECOMMENDATION.md`: recomendação final e justificativa.
+Considere separadamente:
+- NeMo CTC.
+- Parakeet TDT.
+- Kroko ASR.
+- Whisper, apenas como comparador quando pertinente.
 
-Ao final, apresentar uma recomendação objetiva:
+Não presuma que recursos documentados para um modelo funcionam em outro.
 
-- Manter o `nemo-pt`.
-- Substituir pelo Parakeet.
-- Substituir pelo Kroko.
-- Substituir pelo Whisper.
-- Ou continuar investigando outra alternativa.
+Para cada recurso, informe:
+- Se existe.
+- Em qual camada é implementado.
+- Se é compatível com a versão real do projeto.
+- Se exige substituição do modelo.
+- Se exige alteração no runtime.
+- Se é viável em Android offline.
+- Qual custo técnico e computacional possui.
 
-Justificar a escolha pelos resultados medidos, não por popularidade ou tamanho do modelo.
+A arquitetura de resolução de contatos deve funcionar mesmo quando o ASR disponibilizar apenas uma transcrição simples.
 
-## Restrições
+## 8. AVALIAÇÃO E TESTES
 
-- Não modificar definitivamente o reconhecedor de produção.
-- Não alterar o NLU ou o DialogManager nesta etapa.
-- Não implementar funcionalidades novas do WhatsApp.
-- Não realizar fine-tuning.
-- Não depender de APIs externas durante o uso.
-- Não remover o modelo atual.
-- Não declarar um modelo vencedor sem teste no aparelho.
-- Não fazer retrabalho no `nemo-pt` antes de concluir a comparação.
+Proponha um plano de validação que permita comparar a arquitetura atual com a nova.
 
-Se algum teste não puder ser realizado, documentar a limitação em vez de apresentar estimativas como resultados.
+Inclua pelo menos:
+
+- Contact Recall@K.
+- Top-1 Accuracy.
+- False Selection Rate.
+- Taxa de abstenção correta.
+- Taxa de esclarecimento.
+- Sucesso end-to-end.
+- Latência P50/P95.
+- Uso de memória.
+- Estabilidade em dispositivos modestos.
+
+Monte cenários de teste envolvendo:
+
+- Nomes comuns e incomuns.
+- Nomes brasileiros e estrangeiros.
+- Homófonos.
+- Nomes foneticamente semelhantes.
+- Contatos com nomes iguais.
+- Pronúncias lentas.
+- Hesitações.
+- Voz baixa.
+- Sotaques.
+- Ruído ambiental.
+- Contatos com aliases.
+- Contatos sem candidatos válidos.
+- Correções explícitas.
+- Destinatários ambíguos.
+
+Separe os erros de ASR dos erros de recuperação e dos erros de resolução.
+
+A métrica mais crítica é a seleção incorreta de destinatários.
+
+## 9. RESTRIÇÕES DE IMPLEMENTAÇÃO
+
+- Operação integralmente offline.
+- Sem chamadas externas durante o uso.
+- Sem envio de áudio ou contatos para servidores.
+- Compatibilidade com Android.
+- Atenção a dispositivos com pouca RAM e processamento limitado.
+- Não exigir treinamento do modelo no aparelho.
+- Não introduzir dependências pesadas sem justificativa.
+- Preservar os módulos funcionais existentes.
+- Evitar duplicação de responsabilidades.
+- Não implementar funcionalidades futuras que não pertençam ao escopo atual.
+- Não alterar o experimento de comparação dos modelos ASR.
+- Não modificar o fluxo de envio de mensagens nesta etapa.
+
+## 10. ENTREGÁVEIS
+
+Produza os seguintes documentos na documentação do projeto:
+
+### A. CONTACT_RESOLUTION_ARCHITECTURE.md
+
+Documento principal contendo:
+
+- Diagnóstico da arquitetura atual.
+- Problemas encontrados no código real.
+- Arquitetura proposta.
+- Responsabilidades dos componentes.
+- Fluxos de dados.
+- Contratos e estruturas de dados sugeridos.
+- Estratégias de recuperação e pontuação.
+- Política de desambiguação.
+- Integração com ASR.
+- Estratégia de personalização.
+- Tratamento de falhas.
+- Justificativa das decisões arquiteturais.
+
+Inclua diagramas Mermaid quando ajudarem a explicar os fluxos.
+
+### B. CONTACT_RESOLUTION_REFACTORING_PLAN.md
+
+Plano de execução incremental contendo:
+
+- Etapas de refatoração.
+- Dependências entre etapas.
+- Arquivos atuais envolvidos.
+- Arquivos novos eventualmente necessários.
+- Responsabilidade de cada alteração.
+- Testes de regressão.
+- Critérios de aceite.
+- Riscos técnicos.
+- Estratégia de rollback.
+
+Não divida artificialmente o projeto em muitos módulos. Justifique cada novo componente.
+
+### C. CONTACT_RESOLUTION_RESEARCH_MATRIX.md
+
+Matriz comparativa das técnicas estudadas:
+
+- Técnica.
+- Estudo de referência.
+- Problema resolvido.
+- Arquitetura exigida.
+- Compatibilidade com o AssistenteZap.
+- Custo computacional.
+- Necessidade de treinamento.
+- Viabilidade offline.
+- Prioridade recomendada.
+- Limitações e evidências ainda ausentes.
+
+Separe técnicas prontas para experimentar de técnicas que exigem pesquisa adicional.
+
+### D. CONTACT_RESOLUTION_TEST_PLAN.md
+
+Defina o corpus, os cenários, as métricas, os critérios de avaliação e a metodologia de comparação entre a solução atual e a proposta.
+
+## 11. MÉTODO DE TRABALHO
+
+Siga esta ordem:
+
+1. Inspecione a estrutura real do projeto.
+2. Leia os documentos de arquitetura existentes.
+3. Localize as implementações reais dos componentes citados.
+4. Rastreie o fluxo completo desde a captura da fala até a identificação do destinatário.
+5. Identifique responsabilidades duplicadas e acoplamentos.
+6. Verifique as APIs e capacidades reais das bibliotecas.
+7. Analise as pesquisas e suas limitações.
+8. Compare pelo menos duas alternativas arquiteturais.
+9. Escolha a solução mais adequada e justifique.
+10. Elabore os quatro documentos solicitados.
+
+Não comece a implementação.
+
+## 12. CRITÉRIOS DE QUALIDADE
+
+Seja crítico. Não tente validar a arquitetura proposta apenas porque ela está descrita neste prompt.
+
+Se o `ContactMatcher` atual já resolver adequadamente alguma responsabilidade, preserve-a.
+
+Se um componente proposto for desnecessário, não o crie.
+
+Se uma técnica da literatura não for compatível com os modelos disponíveis, explique por quê.
+
+Se houver uma solução mais simples e robusta, prefira-a.
+
+Não confunda sofisticação arquitetural com qualidade.
+
+Não faça afirmações sem evidência no código ou na documentação técnica.
+
+Ao final, apresente uma conclusão executiva respondendo:
+
+1. A arquitetura atual pode ser melhorada sem refatoração estrutural?
+2. Qual é a principal limitação técnica atual?
+3. Qual técnica tem melhor relação entre ganho esperado e custo de implementação?
+4. Qual seria a primeira etapa de implementação?
+5. Quais mudanças devem aguardar o resultado do benchmark ASR?
+6. Qual é o risco residual de seleção incorreta de contatos?
+
+**Resultado esperado:** uma proposta de arquitetura tecnicamente fundamentada, incremental, offline, segura e independente do modelo ASR, pronta para orientar uma futura implementação no AssistenteZap.
