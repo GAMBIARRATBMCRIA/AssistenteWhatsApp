@@ -74,7 +74,7 @@ class AppGraph(private val appContext: Context) {
         )
     }
 
-    private val recognizerPool by lazy { RecognizerPool(modelsDir, appScope) }
+    val recognizerPool by lazy { RecognizerPool(modelsDir, appScope) }
     val recognizer: SpeechRecognizer by lazy {
         SherpaSpeechRecognizer(modelsDir, recognizerPool, AudioCapture()) { mode ->
             if (mode == br.com.assistentezap.core.RecognitionMode.COMMAND) settings.asrCommandModel.first() else settings.asrDictationModel.first()

@@ -54,6 +54,15 @@ class MainActivity : ComponentActivity() {
         val g = applicationContext.graph
         // Depuração (adb): `--es sayx "frase"` injeta a fala no diálogo real, sem microfone e sem recriar a tela (várias por sessão).
         i.getStringExtra("sayx")?.let { text -> g.appScope.launch { g.dialog.handleText(text) } }
+        // EXPERIMENTO ASR temporário (ASR_MODEL_COMPARISON.md): `--es asrmodel parakeet-v3` (ou nemo-pt, parakeet-ptbr)
+        // troca o modelo de comando E de ditado. Só para teste ao vivo; padrão de produção continua nemo-pt.
+        i.getStringExtra("asrmodel")?.let { id ->
+            g.appScope.launch {
+                g.settings.setAsrCommandModel(id); g.settings.setAsrDictationModel(id)
+                g.recognizerPool.releaseAll()
+                br.com.assistentezap.diagnostics.Logger.i("Check", "asrmodel → $id (disponível=${g.recognizerPool.isAvailable(id)})")
+            }
+        }
         // Depuração silenciosa: `--es openchat "Nome"` abre a conversa pela automação e registra o resultado.
         i.getStringExtra("openchat")?.let { name ->
             g.appScope.launch {

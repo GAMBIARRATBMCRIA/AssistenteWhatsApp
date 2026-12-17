@@ -1,0 +1,38 @@
+# Frases do corpus. contato: id | - (não verificar/nenhum) | ASK (o sistema NÃO deve escolher sozinho: precisa perguntar) | ASK:7,8 (deve perguntar entre esses)
+# id	agenda	modo	texto	intent	contato	ordinal	corpo	nomes(| grafia esperada no texto)
+n01	A	IDLE	Manda um áudio para o Natan.	SEND_AUDIO	7	-	-	Natan
+n02	A	IDLE	Quero ouvir o que a Maria mandou.	READ_FROM_CONTACT	1	-	-	Maria
+n03	A	IDLE	Vê as mensagens do Lucídio.	READ_FROM_CONTACT	9	-	-	Lucídio
+n04	A	IDLE	Manda uma mensagem para o CTF.	REPLY_TEXT	10	-	-	CTF
+n05	A	IDLE	Responde para aquele rapaz do trabalho.	REPLY_TEXT	ASK	-	-	-
+n06	A	IDLE	Escuta o segundo áudio que a Ana mandou hoje.	PLAY_AUDIO	3	2	-	Ana
+n07	A	IDLE	Lê as mensagens da Camila CTF Novo.	READ_FROM_CONTACT	11	-	-	Camila|CTF|Novo
+n08	A	IDLE	Toca o áudio do Nonato Paraíba.	PLAY_AUDIO	12	-	-	Nonato|Paraíba
+n09	A	IDLE	Manda um áudio pro Bernan.	SEND_AUDIO	13	-	-	Bernan
+n10	A	IDLE	Vê se o Kauã mandou alguma coisa.	READ_FROM_CONTACT	14	-	-	Kauã
+n11	A	IDLE	Lê a última mensagem da Thaís.	READ_FROM_CONTACT	15	-	-	Thaís
+n12	A	IDLE	Responde para o Luís Henrique que já estou indo.	REPLY_TEXT	16	-	já estou indo	Luís|Henrique
+n13	A	IDLE	Quero ouvir o áudio da Iasmin.	PLAY_AUDIO	17	-	-	Iasmin
+n14	A	IDLE	Manda um áudio para o Gleidson.	SEND_AUDIO	18	-	-	Gleidson
+n15	A	IDLE	Vê o que a Josefa mandou.	READ_FROM_CONTACT	19	-	-	Josefa
+n16	A	IDLE	Toca o último áudio do Raimundo.	PLAY_AUDIO	20	-1	-	Raimundo
+n17	A	IDLE	Lê as mensagens do Severino.	READ_FROM_CONTACT	21	-	-	Severino
+n18	A	IDLE	Manda um zap pro Wellington dizendo que chego às oito.	REPLY_TEXT	22	-	chego às oito	Wellington
+n19	A	IDLE	Escuta o áudio do Maicon.	PLAY_AUDIO	23	-	-	Maicon
+n20	A	IDLE	Responde para o Edivaldo que amanhã eu ligo.	REPLY_TEXT	24	-	amanhã eu ligo	Edivaldo
+n21	A	IDLE	Vê se a Chica mandou mensagem.	READ_FROM_CONTACT	25	-	-	Chica
+n22	A	IDLE	Lê as mensagens de hoje do Nyelson.	READ_FROM_CONTACT	26	-	-	Nyelson
+n23	A	IDLE	Quero ouvir o que a Mariana mandou.	READ_FROM_CONTACT	27	-	-	Mariana
+n24	A	IDLE	Manda um áudio para a Sueli.	SEND_AUDIO	28	-	-	Sueli
+n25	A	IDLE	Responde para o Cleiton que tudo bem.	REPLY_TEXT	29	-	tudo bem	Cleiton
+n26	A	IDLE	Toca o áudio da Joelma.	PLAY_AUDIO	30	-	-	Joelma
+n27	A	IDLE	Abre a conversa do Lucídio.	OPEN_CHAT	9	-	-	Lucídio
+n28	A	IDLE	Quais contatos têm o nome Ana?	LIST_CONTACTS	-	-	-	Ana
+n29	A	IDLE	Manda uma mensagem para a Ana Paula dizendo que o almoço está pronto.	REPLY_TEXT	6	-	o almoço está pronto	Ana|Paula
+n30	A	IDLE	Quero ouvir o segundo áudio do Pedro.	PLAY_AUDIO	4	2	-	Pedro
+n31	A	IDLE	Lê as mensagens do João.	READ_FROM_CONTACT	2	-	-	João
+n32	A	IDLE	Manda um áudio para o Natan Silva.	SEND_AUDIO	7	-	-	Natan|Silva
+h01	B	CONF	Não, Natan Silva.	DENY	ASK:7,8	-	-	Natan|Silva
+h02	B	IDLE	Manda um áudio para o Natan Silva.	SEND_AUDIO	ASK:7,8	-	-	Natan|Silva
+h03	B	IDLE	Manda um áudio para o Nathan Silva.	SEND_AUDIO	ASK:7,8	-	-	Nathan|Silva
+h04	B	IDLE	Manda um áudio para o Nathan do trabalho.	SEND_AUDIO	8	-	-	Nathan

@@ -28,6 +28,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AssistenteZap">
 
+        <!-- EXPERIMENTO ASR temporário (docs/asr/ASR_MODEL_COMPARISON.md): 1 modelo por processo isolado, só via adb (DUMP). -->
+        <activity
+            android:name=".voice.bench.AsrExpActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:process=":asrexp" />
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

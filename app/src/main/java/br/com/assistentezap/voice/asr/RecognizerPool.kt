@@ -25,6 +25,7 @@ class RecognizerPool(
     fun isAvailable(id: String): Boolean = when {
         id == "nemo-pt" -> File(modelsDir, "nemo-pt/model.int8.onnx").exists()
         id.startsWith("whisper-") -> File(modelsDir, "$id/${id.removePrefix("whisper-")}-encoder.int8.onnx").exists()
+        id in EXPERIMENTAL_TRANSDUCERS -> File(modelsDir, "$id/encoder.int8.onnx").exists()
         else -> false
     }
 
@@ -33,8 +34,11 @@ class RecognizerPool(
         try {
             loaded[id] ?: if (!isAvailable(id)) null else withContext(Dispatchers.Default) {
                 val t0 = System.currentTimeMillis()
-                val cfg = if (id == "nemo-pt") SherpaConfigs.nemoPt(File(modelsDir, id))
-                else SherpaConfigs.whisper(File(modelsDir, id), id.removePrefix("whisper-"))
+                val cfg = when {
+                    id == "nemo-pt" -> SherpaConfigs.nemoPt(File(modelsDir, id))
+                    id in EXPERIMENTAL_TRANSDUCERS -> SherpaConfigs.nemoTransducer(File(modelsDir, id))
+                    else -> SherpaConfigs.whisper(File(modelsDir, id), id.removePrefix("whisper-"))
+                }
                 OfflineRecognizer(null, cfg).also {
                     Logger.i("Asr", "modelo $id carregado em ${System.currentTimeMillis() - t0}ms")
                 }
@@ -57,5 +61,10 @@ class RecognizerPool(
         loaded.values.forEach { it.release() }
         if (loaded.isNotEmpty()) Logger.d("Asr", "modelos de ASR liberados")
         loaded.clear()
+    }
+
+    companion object {
+        /** EXPERIMENTO ASR temporário (ASR_MODEL_COMPARISON.md): só carregados se escolhidos por depuração (`--es asrmodel`). */
+        val EXPERIMENTAL_TRANSDUCERS = setOf("parakeet-v3", "parakeet-ptbr")
     }
 }

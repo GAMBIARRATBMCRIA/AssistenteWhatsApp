@@ -1,0 +1,33 @@
+# Agenda de TESTE do experimento ASR (nomes fictícios usados só para a avaliação; não são contatos reais do usuário).
+# agenda<TAB>id<TAB>nome<TAB>apelidos(|)<TAB>grupos(|)
+# A = agenda principal. B = A + homófono "Nathan Silva" (teste §5 do prompt).
+A	1	Maria		Família
+A	2	João		
+A	3	Ana	Mainha	Família
+A	4	Pedro		
+A	5	Carlos		
+A	6	Ana Paula		
+A	7	Natan Silva		Futebol
+A	9	Lucídio		
+A	10	CTF		
+A	11	Camila CTF Novo		
+A	12	Nonato Paraíba		
+A	13	Bernan		
+A	14	Kauã Oliveira		
+A	15	Thaís		
+A	16	Luís Henrique		
+A	17	Iasmin		
+A	18	Gleidson		
+A	19	Josefa		
+A	20	Raimundo		
+A	21	Severino		
+A	22	Wellington		
+A	23	Maicon		
+A	24	Edivaldo		
+A	25	Francisca	Chica	
+A	26	Nyelson		
+A	27	Mariana		
+A	28	Sueli		
+A	29	Cleiton		
+A	30	Joelma		
+B	8	Nathan Silva	Nathan do trabalho	Trabalho

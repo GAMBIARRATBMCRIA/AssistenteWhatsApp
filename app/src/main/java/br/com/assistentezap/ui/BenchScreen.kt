@@ -59,6 +59,8 @@ fun BenchScreen(autoRun: String?, onBack: () -> Unit) {
             "asr" -> run { bench.runAsr() }
             "tts" -> run { bench.runTts() }
             "vad" -> run { bench.runVadAblation() }
+            // EXPERIMENTO ASR temporário (ASR_MODEL_COMPARISON.md): `am start ... --es bench asrexp`
+            "asrexp" -> run { br.com.assistentezap.voice.bench.AsrExperiment(ctx) { s -> main.post { lines.add(s) } }.run() }
         }
     }
 
