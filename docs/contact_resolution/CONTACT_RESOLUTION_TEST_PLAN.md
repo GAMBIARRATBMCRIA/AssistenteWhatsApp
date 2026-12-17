@@ -1,5 +1,33 @@
-# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação (v2.1)
-Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md). Reaproveita o corpus e as ferramentas do experimento ASR **sem alterá-los**; cópias e extensões ficam em `tools/contact_eval/`.
+# CONTACT_RESOLUTION_TEST_PLAN — corpus, cenários, métricas e comparação (v2.2)
+Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) · memória fonética: [PHONETIC_MEMORY](PHONETIC_MEMORY.md). Reaproveita o corpus e as ferramentas do experimento ASR **sem alterá-los**; cópias e extensões ficam em `tools/contact_eval/`.
+
+**Como ler este documento (2026-12-17):** o §0 diz o que **existe e foi executado hoje**. Do §1 em diante é o plano **proposto** (**Planejado**): corpus, agendas A–H, avaliador (`ContactResolutionEval`, `tools/contact_eval/`) e métricas por estrato **não existem**. O §3.4 é novo e trata da memória fonética.
+
+## 0. Estado real dos testes (conferido em 2026-12-17, HEAD `07b95a5`)
+### 0.1 O que foi executado
+- `:app:testDebugUnitTest --offline` (JVM, sem aparelho): **175 testes em 28 classes, 0 falhas, 0 erros, 1 ignorado** (`AsrBenchNluHarness`, que só roda com arquivo de entrada). Antes da memória fonética: 131, 0 falhas, 1 ignorado.
+- `:app:assembleDebug --offline`: APK gerado.
+- Mutação **manual** (10 alterações deliberadas no código da memória; cada uma quebrou ≥ 1 teste; remover só a trava ou só o teto de 0,9 **não** quebra, por desenho: são duas defesas). **Não** faz parte do build, não é reproduzível por comando e vale só para aquele estado do código.
+- Validação **offline** do SQL de `MIGRATION_1_2` em Python/SQLite contra `1.json`/`2.json` (esquema migrado = esquema v2 exportado; dados v1 preservados). **Não** é o Room executando.
+
+### 0.2 Testes que existem e o que provam
+| Classe (tipo) | Testes | Cobre | Limite |
+|---|---|---|---|
+| `NameMatchingTest`, `GoldenCorpusTest` (JVM) | 5 + 2 (220 frases) | matcher e interpretador com agenda sintética; regressão | texto escrito, sem ASR e sem homônimos reais |
+| `DialogManagerTest` (JVM, gateway falso) | 61 (53 anteriores + 8 `phonetic_*`) | máquina de estados; ganchos de aprendizado; trava | gateway falso: **nada** sobre a conversa real do WhatsApp |
+| `PhoneticMemoryTest` (JVM) | 24 | política de evidência, estados, recusas de forma, renomeação, decaimento, `clear`, modo demonstração | usa `InMemoryPhoneticStore` (**persistência simulada**, não Room); relógio injetado |
+| `PhoneticVariantMatchingTest` (JVM) | 12 | notas das variantes (< 0,9), insensibilidade à segmentação, não generalização, ordem por uso só abaixo de 0,99, equivalência sem sinais | formas **ilustrativas** ("Nee else", "Neelsen" para Nyelson), não transcrições medidas |
+| `RecentSenderLexiconTest`, `AsrRobustnessTest` (JVM) | 1 + 1 | léxico de remetentes; robustez a hesitação | — |
+| `MigrationTest` (`androidTest`) | 1 | migração v1→v2 com `MigrationTestHelper` | **escrito e compila; nunca executado** (exige aparelho/emulador; `connectedAndroidTest` desinstala o app e apaga dados/modelos, por isso **não** foi usado no aparelho do usuário) |
+| `DataLayerTest`, `RoomMessageStoreTest` (`androidTest`, preexistentes) | — | Room de mensagens e dados | **não reexecutados** nesta entrega; não cobrem as tabelas `phonetic_*` |
+
+### 0.3 Distinções obrigatórias (para não superestimar)
+- **Escrito × executado:** só o que a §0.1 lista foi executado. O `MigrationTest` está escrito e não executado.
+- **JVM × aparelho:** nada da memória fonética foi executado no aparelho (SM-M556B). Não há medição de latência de `resolve` com agenda real, nem do uso com fala real.
+- **Persistência simulada × real:** `persistence_roundTrip` roda sobre `InMemoryPhoneticStore`; o `PhoneticDao`/`RoomPhoneticStore` **nunca** foram executados com Room de verdade (nem em JVM, nem em aparelho). Reinício do app **não** foi testado.
+- **Ausência de falhas ≠ garantia de segurança:** "0 falhas em 175" prova que as expectativas escritas passam. Não prova que o conjunto de expectativas cobre os riscos (por isso o §3.4 lista o que **falta**), e a mutação só mostra que os testes **existentes** pegam aquelas 10 alterações.
+- **Homófonos, homônimos e colisões:** os testes cobrem casos escolhidos à mão; **não há** taxa de erro por estrato (§5) para nenhuma versão do sistema. "Seleção incorreta direta = 0" é afirmação **de projeto** (trava), não **medida**.
+- **Não existem** (Planejados): `ContactResolutionEval.kt`, `tools/contact_eval/`, agendas A–H, conjuntos dev/validação/final, participantes, testes com usuários.
 
 ## 1. Objetivo
 Comparar a resolução **atual** com a **proposta**, nas mesmas entradas, separando as fontes de erro:
@@ -73,7 +101,7 @@ Não há taxa única de acerto. A prioridade é **não ler nem agir para a pesso
 | Semelhantes não homófonos | Maria/Mariana, Joelma/João, Luís/Lucídio | CONFIRM ou DISAMBIGUATE; nunca SELECT do vizinho |
 | Aliases | "Mainha", "Chica" | SELECT/CONFIRM do id do apelido |
 | Sem candidato | "Rodolfo" (inexistente), "aquele rapaz do trabalho" | NOT_FOUND (nunca a conversa aberta) |
-| Frequente × raro | Natan (muitas conversas) × Nathan; fala "Nathan Silva" | DISAMBIGUATE; a frequência não desempata |
+| Frequente × raro | Natan (muitas conversas) × Nathan; fala "Nathan Silva" | DISAMBIGUATE; a frequência não desempata. *(Cobertura parcial em JVM com uso sintético: `usage_neverBreaksExactTies_…`; ver §3.4. Sem medição com agendas reais.)* |
 | Sigla dentro de nome | "Camila CTF no ovo" | nunca SELECT(CTF) |
 | Condições de fala | lenta, hesitação, voz baixa, sotaque, ruído (10 e 20 dB SNR) | mesmo esperado do cenário-base |
 | Baixa confiança do ASR (quando houver medida, E7) | — | confirmação obrigatória |
@@ -113,8 +141,46 @@ Não há taxa única de acerto. A prioridade é **não ler nem agir para a pesso
 | Mais de N candidatos | pedir outro identificador antes de conferir |
 | Candidato só com notificação (fora da agenda) | abre pela notificação (V2) |
 
+### 3.4 Memória fonética individual (E8 parcial; [PHONETIC_MEMORY](PHONETIC_MEMORY.md))
+Princípio de aceite: **nenhum cenário abaixo pode terminar em envio, leitura ou áudio sem a confirmação já existente** (variante aprendida ⇒ "Você quis dizer X?"), e nenhum pode aumentar a "seleção incorreta direta" em relação à linha de base **sem** a memória (`PersonalSignals.NONE`).
+
+**Cobertos hoje (JVM; ver §0.3 para os limites):**
+| Cenário | Esperado | Onde |
+|---|---|---|
+| Variante só observada (1 ocasião) | inerte; não aparece na recuperação | `observation_isInert_untilValidated` |
+| Confirmações na mesma ocasião | não validam | `confirmationsInTheSameEpisode_doNotValidate` |
+| 2 ocasiões independentes (≥ 1 h) | valida; recupera o candidato com nota < 0,9 | `twoIndependentEpisodes_validate_…`, `phonetic_retriesTeachASplitForm_…` |
+| Aceitar a proposta da própria variante | só `uses++`; não reforça | `acceptingTheMemorysOwnProposal_…` |
+| "Não" a uma proposta | suspende, zera provas; volta só com prova nova | `denial_suspends_…`, `phonetic_explicitCorrection_…_andADenialSuspendsIt` |
+| Correção explícita "Não, Y" | valida de uma vez **só** se Y foi identificado sem a memória, ≥ 0,9, sem empate | `explicitCorrection_validatesAtOnce`, `phonetic_aCorrectionNeedsAnIndependentIdentification_…` |
+| Forma = nome cadastrado / pedaço de nome / já validada para outro / implausível / palavra comum | nunca vira variante | `neverLearns*`, `aFormCannotPointToTwoContacts`, `commonWordsAndImplausibleForms_…`, `phonetic_choosingBetweenNamesWithTheSameFirstName_learnsNothing` |
+| Homófonos (Natan/Nathan Silva) | memória não os separa | `homophonesAreNeverSeparatedByLearning` |
+| Frequência/recência | só ordena empates < 0,99; nunca homônimos | `usage_*`, `phonetic_usageOnlyReordersTheQuestion_…` |
+| Contato próprio, remetente fora da agenda, modo demonstração | não aprende | `neverLearnsSelfOrSyntheticIds_…`, `demoMode_writesNothing` |
+| Refazer **outro** pedido ou fora de 60 s | não é prova | `phonetic_retryOfADifferentRequest_orAfterTheWindow_isNotEvidence` |
+| Renomeação **no nível da memória** (nome cadastrado mudou) | variante deixa de valer; prova nova recomeça sem herdar | `renamedContact_*` |
+| Memória desligada | diálogo idêntico ao anterior | `phonetic_disabledMemory_changesNothingInTheDialog`, `withoutSignals_theMatcherIsExactlyTheOldOne` |
+
+**Pendentes (nenhum tem teste que os cubra por inteiro; cada linha diz o que falta):**
+| # | Cenário pendente | Esperado | O que existe / o que falta |
+|---|---|---|---|
+| P1 | **Correção de associação fonética** já validada: a variante validada propõe X e o usuário responde "Não, Z" (outro contato), ou recusa e depois refaz | associação (fala → X) suspensa, `rejections++`, nova resolução completa sem repetir X; a variante suspensa não volta só pelo uso; forma validada para X não vira variante de Z (CONFLITO) | **parcial:** `phonetic_explicitCorrection_validatesAtOnce_andADenialSuspendsIt` cobre validada por correção → "Não" → suspensa → volta a perguntar pelo nome cadastrado. **Falta:** validada + "Não, Z"; revalidação depois de suspensa **no diálogo** (só há teste na memória); tudo isso no aparelho |
+| P2 | **Renomeação e sincronização de contatos** | contato renomeado, apagado, mesclado ou separado na agenda: variantes **não** passam a apontar para outra pessoa | só há teste de renomeação **simulada** na memória; **a sincronização com a agenda não existe** (E2): hoje a linha do contato nunca é removida nem renomeada pelo importador, então o cenário real **não é testável** ainda; remoção/mescla/separação **sem definição e sem teste** |
+| P3 | **Homófonos com grafias diferentes** (Thaís/Taís, Maicon/Maycon; variante aprendida de um deles) | a memória não escolhe entre eles; a pergunta/confirmação usa o atributo (E3) ou cancela | o teste usa Natan/Nathan Silva; **falta** o par de grafias diferentes **com variante aprendida de um dos dois**; não há grupos (E3), só regras de recusa |
+| P4 | **Segmentação incorreta** do ASR (junta/separa palavras de nomes diferentes, ex.: um nome partido que coincide com outro contato) | não aprende forma que seja nome de outro contato; se aprender, nunca resulta em ação direta | `learnedVariant_isInsensitiveToHowTheAsrSegmentsTheName` cobre a **recuperação**; **falta** teste de **aprendizado** com segmentações que se parecem com outro contato (> 3 palavras, forma com dois nomes) |
+| P5 | **Repetição de pedidos de intenção parecida e conteúdo diferente** | pedido novo com **outro conteúdo** (outro texto de mensagem, outro contato) não vira "refazer" do pedido anterior | **limite conhecido [C `DialogManager.identified`]:** "refazer" = mesma **intenção** + ≤ 60 s + nome falado diferente; o **conteúdo não é comparado** (nem guardado, por privacidade). O que protege: plausibilidade (similaridade ≥ 0,6) + ≥ 2 ocasiões independentes. **Sem teste do caso "mesma intenção, conteúdo diferente, nome parecido"** |
+| P6 | **Tentativa de aprendizado depois de identificação incorreta** (o assistente identificou a pessoa errada e o usuário disse "sim" sem perceber, ou corrigiu depois) | "sim" é prova fraca (2 ocasiões); correção posterior suspende; nada de ação direta | existem os testes de prova fraca e de correção sem independência (JVM); **não existe** como medir quantos "sim" por engano ocorrem (precisa de E6/E4 e de teste com usuários) |
+| P7 | **Persistência e recuperação após reinicialização** | variantes, estados, contadores e uso voltam iguais depois de fechar/abrir o app; carga assíncrona não muda a decisão antes de terminar | `persistence_roundTrip` só com **armazenamento simulado**; **falta** teste do `PhoneticDao`/Room real, **migração em banco real** (`MigrationTest` não executado) e reinício de processo. Enquanto a carga em segundo plano não termina, o matcher age como antes (comentário em `AppGraph`; **sem teste**) |
+| P8 | Privacidade: apagar variantes/uso | usuário vê e apaga; apagar contato apaga variantes | só `clear()` testado; **sem tela/voz**; apagar ao remover contato **não existe** |
+| P9 | Ganho de reconhecimento | Recall@K/Top-1 com memória ≥ sem memória; seleção incorreta direta **igual** | **não medido** (sem E0/E5, sem fala real) |
+| P10 | Aparelho, fala real | "Nee else" → "Nyelson" com "Você quis dizer Nyelson?"; envio só após confirmação final | **não executado**; contatos de teste apenas (nunca reais) |
+
+**Como executar os pendentes sem violar as regras do projeto:** contato de teste ("Você") ou agenda sintética; nenhuma linha semeada no banco real nem escrita por `adb`; nada de `force-stop`; salvar o logcat antes de instalar/limpar; trabalho de voz/nomes na PHASE_08.
+
 ## 4. Métricas
-Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
+Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%. *(Estado: **Planejado**; nenhuma está sendo calculada hoje.)*
+
+**Memória fonética** (acrescentadas em 2026-12-17; **Planejadas**, dependem da E0; não são calculadas hoje): ganho de Recall@K/Top-1 **com × sem** variantes (`PersonalSignals.NONE` é a base); **seleção incorreta direta com memória** (deve ser igual à base, e a meta de projeto é 0 por variante); variantes validadas **erradas** (validada para o contato errado, por estrato e por evidência de origem); "Você quis dizer X?" **indevido** causado por variante; tempo até a validação; variantes suspensas e motivo.
 
 **Recuperação e decisão**
 | Métrica | Definição |
@@ -161,7 +227,7 @@ Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
 - Comparação entre versões: pareada item a item (McNemar), relatando **todos** os itens que passaram a falhar, mesmo com melhora no total.
 
 ## 6. Metodologia de comparação
-1. **E0:** política atual no dev e na validação; saídas por item versionadas em `tools/contact_eval/results/`.
+1. **E0:** política atual no dev e na validação; saídas por item versionadas em `tools/contact_eval/results/`. **Rodar com e sem memória fonética** (variantes vazias = base); medir a memória só com variantes aprendidas por **evidência independente** do item testado (nunca aprender e testar no mesmo item).
 2. **Cada etapa:** mesmas entradas, comparação pareada. A **E1 exige diferença zero**.
 3. **Independência do ASR:** repetir com as transcrições de cada modelo do experimento (nemo-pt, Parakeet pt-BR, Kroko). A proposta tem de vencer, ou empatar, em todos.
 4. **Antes de ativar E3/E6b:** congelar o commit, rodar **uma vez** o conjunto final bloqueado e registrar como está.
@@ -180,6 +246,7 @@ Todas **por estrato** (§5) e no total, com n e intervalo de Wilson a 95%.
   - percepção de segurança (escala simples ao fim);
   - dificuldades de fala, audição e memória de curto prazo (no máximo 2–3 opções por pergunta?).
 - **Conferência sequencial:** a pessoa entendeu o pedido de autorização e o efeito (conversas lidas)? Reconheceu a pessoa pelo áudio ou pela mensagem? Quantos candidatos tolera ouvir? Preferiu isso a dizer o final do número?
+- **Memória fonética:** o usuário entendeu "Você quis dizer X?" quando a pergunta vem de uma variante aprendida? Consegue ver e apagar variantes (hoje **não existe** tela nem voz)? Quantos "sim" dados por engano a uma variante errada ocorrem (cenário P6 do §3.4)?
 - **Decisões que dependem deste teste:** Q4, Q5, Q8, Q9 e Q11 da arquitetura (ação sem número; ler × pedir os dígitos; meta de esclarecimento; efeito de leitura; limite e ordem de candidatos).
 - **Ética e dados:** sem gravação de vídeo; áudio só com consentimento; contatos fictícios; nenhum dado real do participante.
 

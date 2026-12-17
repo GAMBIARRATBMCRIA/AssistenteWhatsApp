@@ -1,6 +1,19 @@
 # PHONETIC_MEMORY — memória fonética individual (adaptação lexical pós-ASR)
-Implementado em 2026-12-17 (pedido do usuário em `prompt.md`; TD-22). Documentos irmãos: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) (esta entrega antecipa parte da **E8**, por decisão do usuário) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md).
-Legenda: **[C]** lido no código · **[M]** medido (testes JVM desta entrega) · **[N]** não verificado em aparelho.
+Implementado em 2026-12-17 (pedido do usuário em `prompt.md`; TD-22; commit `07b95a5`). Este é o documento **técnico específico** da memória fonética; os demais documentos o referenciam e **não o duplicam**: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md) (§2.5 camadas e garantias; §10 critérios da E8) · [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) (a memória **antecipa parte da E8**, por decisão do usuário; estado por etapa) · [pesquisa](CONTACT_RESOLUTION_RESEARCH_MATRIX.md) (técnica e nível de evidência) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md) (§0 estado real dos testes; §3.4 cenários e pendências).
+Legenda: **[C]** lido no código · **[M]** medido (testes JVM desta entrega; **não** é medição com ASR nem com aparelho) · **[N]** não verificado em aparelho.
+
+## 0. Estado (2026-12-17)
+| Item | Estado | Observação |
+|---|---|---|
+| Recuperação por variante validada (`scoreLearned`, nota < 0,9) e ordem por uso (< 0,99) | **Implementado** (JVM) | `PhoneticVariantMatchingTest` (12) |
+| Política de aprendizado (OBSERVED/VALIDATED/SUSPENDED; correção, confirmação, refazer, recusa) | **Implementado** (JVM) | `PhoneticMemoryTest` (24) + 8 em `DialogManagerTest` |
+| Trava: candidato aprendido nunca vira ação direta (`!top.learned` + teto 0,9) | **Implementado** (JVM) | migra para o `ContactResolver` na E1 |
+| Persistência Room v2 (`phonetic_variant`, `phonetic_event`, `contact_usage`; `MIGRATION_1_2`) | **Implementado** no código; **Pendente de validação** | só o SQL foi conferido contra os esquemas exportados (Python); `MigrationTest` **não executado**; `RoomPhoneticStore` nunca executado com Room |
+| Comportamento em aparelho, com fala real | **Pendente de validação** | nada foi executado no aparelho |
+| Ver/apagar variantes pelo usuário (tela ou voz); apagar ao remover contato | **Planejado** (pendente da E8) | só `all()`/`clear()` na API |
+| Medição de ganho sem aumentar a seleção incorreta | **Planejado** (depende de E0/E5) | ganho **não demonstrado** |
+| Exclusão por grupos HOMONYM/HOMOPHONE; identidade da agenda; evidência de destino (V3) | **Planejado** (E3, E2, E6) | a memória usa regras de recusa no lugar dos grupos |
+| E8 como um todo | **Parcialmente implementada** | **não** concluída (arquitetura §10; plano E8) |
 
 ## 1. Decisão e escopo
 - O ASR segue intocado (nemo-pt, sem hotwords, sem viés de contatos). A memória é uma camada **depois** da transcrição: ela só ajuda `ContactMatcher` a **recuperar e ordenar** candidatos. A transcrição bruta não é alterada (o texto que o usuário disse continua sendo o do ASR).
@@ -18,6 +31,7 @@ Medições do matcher atual [M] (`PhoneticVariantMatchingTest`, caracterização
 **Nenhuma tolerância global foi ampliada.** A combinação de tokens já existia (`key` ignora espaços); a comparação por sequência de tokens entrou **só** para variantes aprendidas (`scoreLearned`, insensível à segmentação).
 
 ## 3. Arquitetura
+Separação das cinco camadas (tabela completa na [arquitetura §2.5](CONTACT_RESOLUTION_ARCHITECTURE.md)): (1) ASR → transcrição original, preservada; (2) adaptação lexical contextual (esta memória) compara com variantes aprendidas e **não** reescreve a transcrição; (3) `ContactMatcher` recupera/ordena; (4) `DialogManager.resolve` (futuro `ContactResolver`) decide; (5) validação técnica do destino, **obrigatória e ainda inexistente** (E2/E6). Frequência/recência são auxiliares; variante aprendida não autoriza envio; homófonos verdadeiros exigem evidência adicional; correção explícita invalida a associação.
 ```
 ASR (texto bruto) → RuleBasedInterpreter → ContactMatcher ──(nome cadastrado | variante validada)──► candidatos
                                               ▲ PersonalSignals (nlu)          │ ContactCandidate(score, learned)
@@ -44,7 +58,7 @@ Nunca é evidência: ASR ter escrito algo, contato selecionado, mensagem enviada
 |---|---|---|
 | "Não, Y" a "Você quis dizer X?", com Y identificado **sem a memória** (nota ≥ 0,9, não aprendido, sem empate < 0,1) | `CORRECTED_TO` (correção explícita) | **VALIDADA** de uma vez; e a associação (fala → X) é suspensa |
 | "Sim" a uma proposta **do matcher base**; escolha entre duas opções | `CONFIRMED` | prova fraca |
-| Refez o **mesmo pedido** ≤ 60 s depois de "Não achei X" e resolveu Y | `RETRY_RESOLVED` | prova fraca |
+| Refez o **mesmo pedido** ≤ 60 s depois de "Não achei X" e resolveu Y *(no código: mesma **intenção** + nome falado diferente; o **conteúdo** da mensagem não é comparado nem guardado: limite no §9, item 8)* | `RETRY_RESOLVED` | prova fraca |
 | "Não" a X | `DENIED` | suspende (fala → X), zera provas, `rejections++` |
 
 - Prova fraca (confirmação/refazer) só valida com **≥ 2 ocasiões independentes** (≥ 1 h entre elas) e sem recusa no meio. Antes disso a linha é `OBSERVED`: **inerte** (não aparece em `PersonalSignals.variants()`). Observação sem prova nova por 60 dias caduca.
@@ -85,7 +99,8 @@ Mutação (apliquei e vi pelo menos um teste quebrar): remover trava **e** teto,
   - 288 sintéticas (Piper) servem para tendências, não como fala humana;
   - foram gravadas pelo próprio usuário para benchmark; não há registro de consentimento para treino.
   Para treino futuro seria preciso um conjunto novo: várias vozes com consentimento específico, transcrição verificada palavra a palavra, divisão treino/dev/teste fixa e ferramenta de treino no PC (NeMo), com a mesma restrição offline do app.
-- Hotwords: o resultado do Parakeet pt-BR (nomes 72% → 82%, execuções erradas 1 → 6) justifica manter a memória **depois** do ASR e a trava de confirmação; esta entrega não depende de hotwords.
+- Hotwords: o resultado do Parakeet pt-BR (nomes 72% → 82%, seleção incorreta direta 1 → 6; **N2, medido no PC**, não no aparelho) justifica manter a memória **depois** do ASR e a trava de confirmação; esta entrega não depende de hotwords. Que a memória **reduza** erros de reconhecimento é **hipótese** (não medida); o que está verificado é só que ela não cria ação direta (JVM).
+- **Decisão mantida:** o ASR continua sem alterações. Fine-tuning acústico é **possibilidade futura, separada**, que não faz parte desta entrega nem da arquitetura; depende do corpus novo descrito acima.
 
 ## 9. Limites e pendências
 1. **Não validado no aparelho** (nem migração do Room, nem fala real). Antes de confiar: o usuário usa algumas semanas e se observa se há "Você quis dizer X?" indevidos; `phonetic_event` guarda o histórico.
@@ -95,3 +110,7 @@ Mutação (apliquei e vi pelo menos um teste quebrar): remover trava **e** teto,
 5. Nome exato de outro contato ainda vence (nota 1,0 = ação direta): falha pré-existente #5 (E3/E6), que a memória não resolve nem agrava.
 6. Sem tela para ver/apagar variantes. `PhoneticMemory.clear()` e `all()` existem; a UI fica para depois.
 7. Remetentes fora da agenda (`RecentSenderLexicon`), conversa própria e modo demonstração não aprendem (ids ≤ 0).
+8. **"Refazer o pedido" compara só a intenção** (+ janela de 60 s + nome falado diferente), não o conteúdo: um pedido novo de mesma intenção e conteúdo diferente, com um nome parecido, pode ser lido como "refazer" [C `DialogManager.identified`]. Mitigam: plausibilidade (similaridade ≥ 0,6), ≥ 2 ocasiões independentes e a confirmação sempre exigida. **Sem teste desse caso** (plano de testes, §3.4 P5).
+9. **Contato removido, mesclado ou separado:** destino das variantes **não definido** e sem teste; apagar ao remover contato não existe (não há FK/cascata nas tabelas `phonetic_*`). Hoje o importador nunca remove nem renomeia a linha do contato (arquitetura §2.3 #2), então o caso real nem chega a ocorrer; vira requisito da E2 (plano, E2).
+10. **Carga em segundo plano:** `AppGraph` chama `PhoneticMemory.load()` em `appScope.launch`, sem esperar; até terminar, o matcher age como antes (comentário em `AppGraph`; `variants()` não tem variantes carregadas). Sem teste de corrida e sem medição do tempo de carga.
+11. **Ausência de falhas ≠ garantia:** 0 falhas nos testes e as 10 mutações pegas mostram que as expectativas escritas passam e que elas detectam aquelas alterações; não demonstram segurança em uso real. Cenários pendentes: [plano de testes §3.4](CONTACT_RESOLUTION_TEST_PLAN.md) (P1–P10).

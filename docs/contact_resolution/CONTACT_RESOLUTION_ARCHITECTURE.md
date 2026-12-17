@@ -1,8 +1,12 @@
 # CONTACT_RESOLUTION_ARCHITECTURE — identificação de contatos e do destinatário no AssistenteZap
-Versão 2.1 (2026-12-17: v2 = revisão crítica; v2.1 = confirmação contextual sequencial reutilizando leitura e áudio existentes). **Nada foi implementado.** Documentos irmãos: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) · [pesquisa](CONTACT_RESOLUTION_RESEARCH_MATRIX.md) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md).
+Versão 2.2 (2026-12-17: v2 = revisão crítica; v2.1 = confirmação contextual sequencial reutilizando leitura e áudio existentes; v2.2 = sincronização com a implementação: memória fonética individual). Documentos irmãos: [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md) · [pesquisa](CONTACT_RESOLUTION_RESEARCH_MATRIX.md) · [testes](CONTACT_RESOLUTION_TEST_PLAN.md) · [memória fonética](PHONETIC_MEMORY.md) (documento técnico específico; este não o duplica).
 
-**Legenda de evidência** (a mesma nos quatro documentos):
-- **[C]** lido no código (HEAD `2f1e62f`);
+**Estado em 2026-12-17 (HEAD `07b95a5`, conferido no código):** a arquitetura proposta (§4–§15: `ContactResolver`, identidade em cadeia, grupos, `CorrectionLog`, verificação de destino) **continua planejada: as etapas E0–E7 não foram iniciadas**. **Só uma parte da E8 foi antecipada**, por decisão do usuário: a **memória fonética individual** (§2.5, §10). O plano ([estado por etapa](CONTACT_RESOLUTION_REFACTORING_PLAN.md)) é a fonte única do estado de cada etapa. O diagnóstico do §2 foi escrito sobre o HEAD `2f1e62f`; o que mudou desde então está sinalizado onde muda (§1, §2.1, §2.2, §2.3 #8 e #13, §2.4, §2.5, §3, §9, §10, §11.1, §11.3, §15).
+
+**Rótulos de estado** (os mesmos nos cinco documentos): **Implementado** (existe no código **e** tem teste automatizado executado em JVM; isso não prova comportamento em aparelho) · **Parcialmente implementado** (parte dos critérios de aceite atendida; o que falta está dito) · **Planejado** (decidido neste documento, sem código) · **Pendente de validação** (existe, mas não foi executado/medido onde importa: aparelho real, banco real, fala real, corpus).
+
+**Legenda de evidência** (a mesma nos cinco documentos):
+- **[C]** lido no código (HEAD `2f1e62f` no diagnóstico original; a memória fonética e a ausência de E1–E7 foram conferidas no HEAD `07b95a5`);
 - **[M]** medido no app/aparelho (experimento ASR de 2026-12-16/17 e `real_final`, `docs/TESTES OUTROS MODELOS/`, `docs/testing/VALIDATION.md`);
 - **[I]** inspeção no aparelho de referência (SM-M556B), só contagens, sem ler nomes ou números;
 - **[API]** API Kotlin do AAR `sherpa-onnx-1.13.8` (`javap`) ou API pública do Android;
@@ -20,7 +24,8 @@ Versão 2.1 (2026-12-17: v2 = revisão crítica; v2.1 = confirmação contextual
   - a desambiguação usa atributos;
   - a correção é tratada como uma nova resolução;
   - tudo continua offline;
-  - ASR contextual e aprendizado de apelidos ficam adiados.
+  - ASR contextual fica adiado (o ASR **não foi alterado**: decisão mantida, §3).
+  - O aprendizado de apelidos **foi antecipado em parte** (2026-12-17), não como apelido e sim como **memória fonética individual** depois do ASR, que só ajuda a recuperar candidatos e nunca autoriza uma ação (§2.5, §10; detalhes em [PHONETIC_MEMORY](PHONETIC_MEMORY.md)). Aprendizado de **apelidos** (`alias.source = LEARNED`) continua **não implementado**.
 - **Lacuna principal corrigida na v2:** a cadeia **registro da agenda → número → destino → conversa aberta → ação** agora tem uma identidade e uma evidência exigida em cada elo (§5). A v1 tratava `_ID`/`LOOKUP_KEY` e "abrir por telefone" como se bastassem. Não bastam:
   - a agenda pode mudar;
   - um contato pode ter vários números;
@@ -44,7 +49,9 @@ flowchart LR
   ASR["SherpaSpeechRecognizer<br/>1 hipótese, confidence = null"] -->|texto| DM[DialogManager.handleText]
   DM --> RBI[RuleBasedInterpreter] --> CM[ContactMatcher: até 3 candidatos, score único]
   CM --> DM
-  DM -->|"resolve() privado: One / Ambiguous / Uncertain / NotFound"| ACT["ResolvedContact(id, NOME, chatKey)"]
+  PM["PhoneticMemory (personalization)<br/>variantes VALIDADAS + uso, só recuperação [implementado 2026-12-17]"] -.->|PersonalSignals| CM
+  DM -.->|"respostas do usuário: sim / não / 'não, X' / refazer"| PM
+  DM -->|"resolve() privado: One / Ambiguous / Uncertain / NotFound (trava !learned)"| ACT["ResolvedContact(id, NOME, chatKey)"]
   ACT --> GW["WhatsAppGateway.openChat / reply / startRecording (contactName)"]
   GW --> RI["RemoteInputReplier: handles[chatKey]<br/>chatKey = pkg + ':' + nome normalizado"]
   GW --> CO["ChatOpener: já aberta? → contentIntent[chatKey] → wa.me (1º telefone com o mesmo NOME) → busca por NOME<br/>sucesso = título parecido (nameMatches ≥ 0,85 ou prefixo)"]
@@ -57,7 +64,7 @@ flowchart LR
 |---|---|---|---|
 | `Normalizer` | `nlu/Normalizer.kt` | caixa, acento, coloquialismos, hesitações, "ã" final → "an" | Manter |
 | `Phonetics` | `nlu/Phonetics.kt` | Levenshtein; `key()` = esqueleto de consoantes (descarta as vogais não iniciais, funde surda/sonora) | Gera **colisões**: "nata" e "nonato" → `nt`. Isso não prova homofonia (§6) |
-| `ContactMatcher` | `nlu/ContactMatcher.kt` | recuperação + score único por regras; top-3 ≥ 0,6; siglas faladas; trechos de 1–3 tokens | Núcleo útil. Score opaco e top-3 limitam o recall |
+| `ContactMatcher` | `nlu/ContactMatcher.kt` | recuperação + score único por regras; top-3 ≥ 0,6; siglas faladas; trechos de 1–3 tokens. *(2026-12-17: aceita também variantes aprendidas validadas e uso recente por `PersonalSignals`; sem eles, a saída é idêntica à antiga)* | Núcleo útil. Score opaco e top-3 limitam o recall |
 | `RuleBasedInterpreter` | `nlu/RuleBasedInterpreter.kt` | extrai o trecho do nome; `unmatchedName` | Não decide destinatário. Manter |
 | decisão | `dialog/DialogManager.kt` (`resolve`, `announced`, `correctContact`, `receiveChoice`, `withChosen`, `rejected`) | política com 0,7 / 0,9 / 0,99 / gap 0,1 | Embutida e privada; o harness do experimento teve de copiá-la |
 | `PersonalizationRepository` | `personalization/PersonalizationRepository.kt` | importa `DISPLAY_NAME`; apelidos EXPLICIT; snapshot em memória | ver §2.3 |
@@ -82,12 +89,12 @@ flowchart LR
 | 5 | Grafia exata = 1,00 = ação direta, mesmo com homófono na agenda | [C][M] | Escolha pela grafia sorteada pelo ASR. No `real_final`, os 3 transducers agiram direto em 3 de 3 frases homófonas |
 | 6 | Primeiro nome = 0,9 = "certo" | [M] "…para o Natan" → Natan Silva 0,90 × Nathan Silva 0,75 | Diferença vinda só da grafia |
 | 7 | O léxico só é populado quando a `ConversationScreen` abre | [C] `ConversationScreen.kt:43,52` | Depende de tela |
-| 8 | `correction` nunca é lida; LEARNED nunca é escrito; confirmações não são registradas | [C] | Sem auditoria (correto não aprender ainda) |
+| 8 | `correction` nunca é lida; LEARNED nunca é escrito; confirmações não são registradas | [C] | Sem auditoria (correto não aprender ainda). **Atualização 2026-12-17 [C, HEAD `07b95a5`]:** a tabela `correction` continua sem leitura e só `saveAlias` (apelido EXPLICIT, via `PersonalizationRepository`) escreve nela; `alias.source = LEARNED` continua **nunca escrito**; o `CorrectionLog` tipado (E4) **não existe**. O que mudou: confirmação, recusa, correção explícita e "refazer" agora são registradas em tabelas **novas e separadas** (`phonetic_event`, `phonetic_variant`, `contact_usage`; §2.5). Elas **não substituem** o `CorrectionLog`: registram só os eventos que afetam uma variante (`CONFIRMED`, `CORRECTED`, `RETRY`, `USED`, `REJECTED`, `VALIDATED`, `SUSPENDED`, com a intenção em curso), não toda oferta (sem `OFFERED`, sem `heardNormalized` de cada pergunta, sem tipo de grupo) |
 | 9 | Confirmação e escolha falam **só nomes** | [C] `Phrases.kt`; [M] voz Piper miro-high com áudio idêntico para Natan/Nathan Silva, Thaís/Taís, Maicon/Maycon | A confirmação não diferencia candidatos |
 | 10 | Sigla isolada casa 1,00 dentro de um nome maior ("Camila CTF no ovo" → "CTF") | [M] | Ação direta para a pessoa errada |
 | 11 | Ler, tocar e abrir agem direto em `One` | [C] | Leitura de mensagens privadas de outra pessoa |
 | 12 | ASR sem confiança, N-best ou alternativas | [C][API] | Evidência = um texto só |
-| 13 | Nove limiares fixos à mão, sem calibração | [C] | Taxa de erro não estimável |
+| 13 | Nove limiares fixos à mão, sem calibração | [C] | Taxa de erro não estimável. *(2026-12-17: a memória fonética somou valores iniciais **também sem calibração**: nota 0,88 exata / 0,80 quase, 2 ocasiões, 1 h entre elas, plausibilidade 0,6, 60 dias, meia-vida de 30 dias; ver §2.5.)* |
 | 14 | **Novo:** `chatKey` e handles de notificação indexados pelo nome normalizado | [C] `NotificationParser.kt:77`, `NotificationHandles.kt:23-27` | Dois remetentes homônimos compartilham `chatKey`: resposta por RemoteInput e abertura por `contentIntent` podem ir para a pessoa errada |
 | 15 | **Novo:** `RecentSenderLexicon` descarta o remetente quando o nome coincide com um contato | [C] `RecentSenderLexicon.kt:29-30` | O remetente passa a ser tratado como aquele contato da agenda sem nenhuma evidência além do nome |
 | 16 | **Novo:** `ContactPhoneLookup` devolve o 1º telefone de nome igual; ignora vários números | [C] | Número arbitrário quando há mais de um |
@@ -102,7 +109,30 @@ flowchart LR
 - Confirmação final antes de enviar texto e de gravar áudio.
 - Preferência por nome recém-anunciado **com confirmação**.
 - `nlu` sem Android.
-- Testes: `NameMatchingTest`, `GoldenCorpusTest` (220), `DialogManagerTest` (53), `RecentSenderLexiconTest`.
+- Testes que existem hoje [C; JVM executada em 2026-12-17: 175 testes em 28 classes, 0 falhas, 1 ignorado (harness de ASR)]. Os ligados à resolução de contatos: `NameMatchingTest` (5), `GoldenCorpusTest` (2 testes sobre 220 casos), `DialogManagerTest` (61 = 53 anteriores + 8 de aprendizado), `RecentSenderLexiconTest` (1), `AsrRobustnessTest` (1), `PhoneticMemoryTest` (24), `PhoneticVariantMatchingTest` (12). Detalhes, limites e o que **não** foi executado: plano de testes, §0.
+
+### 2.5 Adaptação lexical individual (implementada em 2026-12-17; antecipa parte da E8)
+Estado: **Parcialmente implementado** (critérios de aceite da E8 no §10) e **Pendente de validação** (JVM apenas; sem aparelho, sem banco real). Detalhes técnicos em [PHONETIC_MEMORY](PHONETIC_MEMORY.md).
+
+**Separação de responsabilidades** (cada camada só faz o que está na sua linha):
+| # | Camada | Faz | Não faz |
+|---|---|---|---|
+| 1 | **ASR** (Sherpa-ONNX, `nemo-pt`, sem hotwords) | produz a **transcrição original**, que é preservada como veio | não recebe viés de contatos nem aprende; **não foi alterado** |
+| 2 | **Adaptação lexical contextual** (`PhoneticMemory` → `PersonalSignals`) | compara o texto já transcrito com **variantes aprendidas** do usuário (forma ouvida → contato) e oferece candidatos extras; é uma **interpretação contextual separada**: não reescreve a transcrição | não altera o texto bruto; não decide; não usa observações provisórias (`OBSERVED` é inerte) |
+| 3 | **`ContactMatcher`** | **recupera e ordena** candidatos; variante aprendida entra com nota **< 0,9** (0,88 exata / 0,80 quase) e marcada `learned`; uso/recência só ordena empates **< 0,99** | não prova identidade |
+| 4 | **Decisão** (`DialogManager.resolve` hoje; `ContactResolver` quando a E1 existir) | decide `One/Ambiguous/Uncertain/NotFound`; candidato `learned` **nunca** vira ação direta (nota < 0,9 **e** trava `!top.learned`): vira "Você quis dizer X?" e, depois, a confirmação final já existente | — |
+| 5 | **Validação técnica do destino** (cadeia §5.2; **Planejada**, E2/E6) | **obrigatória** antes de qualquer ação; evidência V0–V3 | **hoje não existe**: o gateway continua abrindo e conferindo por nome (§2.3 #3–#4); a memória não a substitui nem a enfraquece |
+
+**Garantias que continuam obrigatórias** (e como a implementação atual as cumpre; as de comportamento têm teste JVM, **nenhuma foi validada em aparelho**; "sem rede" e "sem texto de mensagem" são propriedades do desenho conferidas no código — `PhoneticMemory` não acessa rede e as entidades `phonetic_*` só guardam nome cadastrado, transcrição bruta **do nome**, contadores, estado, intenção e datas — **sem teste próprio**):
+- a **transcrição original é preservada**; a interpretação contextual é uma camada separada;
+- **frequência e recência são auxiliares**: só ordenam empates de nota < 0,99, nunca mudam a nota e **nunca desempatam homônimos** (nome exato igual) nem decidem;
+- **variante aprendida nunca autoriza envio** (teto 0,9 + trava no diálogo; a confirmação final do envio continua obrigatória);
+- **homófonos verdadeiros exigem evidência adicional**: a memória **não os diferencia**. Grafia de outro contato, pedaço de nome ("natan", "silva") e forma já validada para outro contato **nunca** viram variante. A **exclusão por grupos HOMONYM/HOMOPHONE (E3) não existe**; a proteção atual é por regras de recusa, não por grupo;
+- **correção explícita invalida**: "Não, Y" suspende a associação recusada, zera as provas dela e a resolução continua pelo caminho existente; recusa também suspende; a variante suspensa só volta com prova **nova**;
+- **repetir o nome não é prova** e **aceitar uma proposta que veio da própria variante não reforça** a variante (anti auto-reforço);
+- **sem rede**, sem texto de mensagem nas tabelas.
+
+**Decisão sobre o ASR (mantida):** o ASR segue sem alterações. O fine-tuning acústico fica como **possibilidade futura separada** (exige corpus novo; hoje as gravações não servem: PHONETIC_MEMORY §8, TD-16) e **não** faz parte desta arquitetura. Os resultados dos benchmarks de hotwords (nomes 72% → 82%, execuções erradas 1 → 6; N2 no PC) são **preservados como medidos** e continuam sendo o motivo de não introduzir hotwords globais.
 
 ---
 
@@ -111,6 +141,7 @@ flowchart LR
 - **Hotwords:** só em transducer com `modified_beam_search` [DOC][API], configuráveis por fala (`createStream(hotwords)`) [API].
   - [M] no PC: com hotwords, os nomes certos subiram, mas a seleção errada direta também subiu (1 → 6).
 - **Consequência:** a resolução funciona **só com o texto**. Qualquer evidência do ASR fica para a E7, condicionada a experimento.
+- **Decisão mantida (2026-12-17): o ASR permanece sem alterações** (modelo, hotwords, `RecognizerPool`, `voice/bench`). Variação de transcrição de um mesmo nome é tratada **depois** do ASR (§2.5). Fine-tuning acústico: **possibilidade futura, separada**, que exigiria corpus novo (PHONETIC_MEMORY §8); não faz parte desta arquitetura. Os números de hotwords acima são **resultado medido no PC** (N2), não no aparelho; "hotwords reduziriam erros de nome com segurança" **continua hipótese** e não é apresentada como resultado.
 
 ---
 
@@ -322,6 +353,8 @@ Sem atributo que satisfaça os 6 critérios → `NeedsDisambiguation` (pedir out
 | Grupos | notificações | atributo fraco | **não** (memória, TTL do cache) | expira com o cache | automática | homônimos (inválido) |
 | Última interação | notificações | atributo fraco | **não** | idem | automática | idem |
 | Correções | diálogo | auditoria; aprendizado futuro | sim, **sem texto de mensagem**, com ids | — | apagar tudo pelas configurações; apagar ao remover contato | correção ambígua (§10) |
+| **Variantes fonéticas** (`phonetic_variant`/`phonetic_event`) — **implementado 2026-12-17** | respostas do usuário no diálogo | recuperar candidatos; auditoria | sim (Room local, sem rede, **sem texto de mensagem**; guarda a transcrição bruta de **nomes** ouvidos, com id e nome do contato) | observação sem prova nova caduca em 60 dias; variante renomeada deixa de valer | **hoje só por código** (`clear()`/`all()`); **sem tela para o usuário** (pendência da E8); **não** há apagamento ao remover contato | "sim" a uma pergunta mal ouvida (prova fraca ⇒ 2 ocasiões); mitigado por §2.5 |
+| **Uso de contatos** (`contact_usage`) — implementado 2026-12-17 | identificações aceitas | ordenar empates de nota < 0,99 | sim (peso + data, decaimento 30 dias) | meia-vida de 30 dias | igual ao anterior | nenhum efeito sobre a decisão |
 
 O funcionamento offline não elimina riscos:
 - o banco local pode ser lido por backup ou por aparelho desbloqueado (o `message_cache` já é cifrado; `contact`/`alias`/`correction` não são);
@@ -337,19 +370,36 @@ O funcionamento offline não elimina riscos:
   - (3) **nova resolução integral** pelo `ContactResolver`, com grupos e atributos;
   - (4) se o nome novo é do mesmo grupo HOMONYM/HOMOPHONE do recusado, a pergunta **não** pode repetir o nome: atributo ou outro identificador.
 - **Correção sem nome** ("não, o outro"): só exclui.
-- **`CorrectionLog`** (evolução da tabela `correction`): eventos `OFFERED`, `CONFIRMED`, `REJECTED`, `CORRECTED`, `CANCELLED`, com `heardNormalized`, ids (oferecido/final), tipo do grupo, intenção e data. Sem texto de mensagem. Serve para auditoria e medição. **Não alimenta decisões** na implementação inicial.
-- **Confirmação isolada não é verdade de referência.** O usuário pode dizer "sim" a uma pergunta mal entendida.
-- **LEARNED fica fora** da implementação (E8, futura). *(2026-12-17: o usuário aprovou uma memória fonética individual; ver [PHONETIC_MEMORY.md](PHONETIC_MEMORY.md) e a nota na E8 do plano.)* Só entra com:
-  - evidência experimental de ganho sem aumento da seleção errada;
-  - ≥ 2 confirmações independentes da mesma forma ouvida → mesmo contato, sem recusa no meio, fora de grupos;
-  - rastreabilidade (de quais eventos veio);
-  - visualização e exclusão pelo usuário;
-  - nunca resultar em `Selected` sem confirmação.
+- **`CorrectionLog`** (evolução da tabela `correction`): eventos `OFFERED`, `CONFIRMED`, `REJECTED`, `CORRECTED`, `CANCELLED`, com `heardNormalized`, ids (oferecido/final), tipo do grupo, intenção e data. Sem texto de mensagem. Serve para auditoria e medição. **Não alimenta decisões** na implementação inicial. **Estado: Planejado (E4); não existe.** O `phonetic_event` (§2.5) é outra coisa, menor, e também não é lido pela política de decisão.
+- **Confirmação isolada não é verdade de referência.** O usuário pode dizer "sim" a uma pergunta mal entendida. (Na memória fonética isso virou regra: "sim" é prova **fraca** e só valida com ≥ 2 ocasiões independentes.)
+- **LEARNED / aprendizado.** Texto original (2026-12-16): "LEARNED fica fora da implementação (E8, futura)". **Situação atual (2026-12-17): a E8 foi antecipada em parte, não concluída.** O usuário aprovou uma memória fonética individual; ela foi implementada **sem** gravar `alias.source = LEARNED` (usa tabelas próprias, `phonetic_*`) e **sem** tocar o ASR. Ver [PHONETIC_MEMORY](PHONETIC_MEMORY.md) e a E8 do [plano](CONTACT_RESOLUTION_REFACTORING_PLAN.md). Os critérios de aceite originais da E8, um a um (conferidos no código, HEAD `07b95a5`):
+
+  | Critério original | Estado | Situação real |
+  |---|---|---|
+  | evidência experimental de ganho sem aumento da seleção errada | **Pendente** | não há medição de ganho: não existe E0 (`ContactResolutionEval`) nem calibração (E5); só testes JVM de **segurança** (a variante não vira ação direta). Ganho **não demonstrado** |
+  | ≥ 2 confirmações independentes da mesma forma → mesmo contato, sem recusa no meio, fora de grupos | **Parcialmente implementado** | confirmação/"refazer" validam com ≥ 2 ocasiões separadas por ≥ 1 h e sem recusa (**implementado**). **Diferença:** a **correção explícita** ("Não, Y" com Y identificado sem a memória: nota ≥ 0,9, não aprendido, sem empate < 0,1) valida **de uma vez** (critério adotado na implementação, TD-22; a validar com dados). **"Fora de grupos": não** — os grupos (E3) não existem; a proteção são regras de recusa (nome cadastrado, pedaço de nome, forma já validada para outro, implausível) |
+  | rastreabilidade (de quais eventos veio) | **Implementado** | `phonetic_event` (tipo, intenção, data) + contadores e `origin` em `phonetic_variant`; **Pendente de validação** em banco real |
+  | visualização e exclusão pelo usuário | **Pendente** | só `all()`/`clear()` na API; **sem tela, sem comando de voz** |
+  | nunca resultar em `Selected` sem confirmação | **Implementado** (JVM) | nota da variante < 0,9 **e** trava `!top.learned` em `DialogManager.resolve`; **Pendente de validação** em aparelho |
+
+  Como a memória fonética **não é o `CorrectionLog`** e a E8 original previa apelidos `LEARNED` na tabela `alias`, a E8 **não** é marcada como concluída: faltam visualização/exclusão, medição de ganho e a validação em aparelho.
 
 ---
 
 ## 11. Arquitetura proposta: componentes, contratos e dependências
-### 11.1 Componentes (mesmos nomes nos quatro documentos)
+### 11.1 Componentes (mesmos nomes nos cinco documentos)
+**Estado em 2026-12-17:** todos os componentes da tabela abaixo estão **Planejados** (não existem no código), **exceto** os da tabela seguinte ("já implementados"), que vieram da antecipação parcial da E8.
+
+**Já implementados** (HEAD `07b95a5`; Implementado em JVM, **Pendente de validação** em aparelho):
+| Componente | Pacote | Responsabilidade | Relação com os planejados |
+|---|---|---|---|
+| `PhoneticMemory` (+ `PhoneticLearning`, a porta que o `DialogManager` usa) | `personalization` | política de aprendizado, estados `OBSERVED`/`VALIDATED`/`SUSPENDED`, uso com decaimento | **não** é o `CorrectionLog`; **não** grava `alias`. Quando o `ContactResolver` existir, passa a ser consultado por ele |
+| `PhoneticStore`/`RoomPhoneticStore`, `phonetic_variant`, `phonetic_event`, `contact_usage` (Room v2, `MIGRATION_1_2`) | `personalization` + `data` | persistência local | migração **aditiva**; só validada contra o esquema exportado em SQLite (Python), **não** em aparelho |
+| `PersonalSignals`, `LearnedVariant` | `nlu` | contrato de leitura (variantes validadas e uso) para o `ContactMatcher`; `NONE` = comportamento antigo | **evolui** o `ContactMatcher` mantido; o contrato `ContactCandidate.learned` está em `core` |
+| trava `top.score ≥ 0,9 && !top.learned` e ganchos de resposta | `dialog` (`DialogManager`) | variante nunca vira ação direta; informa sim/não/correção/refazer | **migra** para o `ContactResolver` na E1; hoje a decisão continua **privada** no `DialogManager` |
+
+**Planejados** (nenhum existe: `ContactResolver`, `HomophoneGroups`, `ContactDetailsProvider`, `CandidateEvidence`, `DestinationIdentity`, `CorrectionLog` — conferido por busca no código em 2026-12-17):
+
 | Componente | Novo? | Pacote | Responsabilidade |
 |---|---|---|---|
 | `ContactDirectory` (nome conceitual da evolução do `PersonalizationRepository`; a classe pode manter o nome) | evolução | `personalization` | sincronização da agenda (§5.4), registro ativo/inativo, apelidos explícitos, leitura sob demanda de números e atributos |
@@ -422,6 +472,8 @@ flowchart TD
 ```
 Todas as ações sensíveis (enviar, gravar, ler histórico, tocar áudio) passam pela cadeia do §5.2. A confirmação final do envio continua obrigatória, com atributo quando houver grupo.
 
+*Acréscimo de 2026-12-17:* o candidato que veio de uma **variante aprendida** (`learned`) entra no ramo "evidência forte" **sem** poder resultar em `Selected` direto: no código atual, nota < 0,9 + trava `!top.learned` (§2.5); no `ContactResolver`, será `Selected(needsConfirmation = true)`. A cadeia do §5.2 (destino) continua sendo **Planejada**.
+
 ---
 
 ## 12. Tratamento de falhas
@@ -464,10 +516,11 @@ Todas as ações sensíveis (enviar, gravar, ler histórico, tocar áudio) passa
 1. **Dá para melhorar sem refatoração estrutural?** Não, para o problema principal. A identidade em cadeia exige contratos novos (`core`) e mudanças no gateway e nas notificações. A decisão exige extrair o `ContactResolver`.
 2. **Principal limitação técnica:** o destino é representado por **nome** em todas as camadas (léxico, `chatKey`, handles, abertura e verificação), e a plataforma não dá um identificador da conversa aberta.
 3. **Melhor relação ganho/custo** (inalterada; a v2.1 acrescenta a conferência sequencial como saída para homônimos sem atributo, reutilizando leitura e áudio já existentes): os grupos HOMONYM/HOMOPHONE + abstenção no `ContactResolver` (E3), com a identidade pelo número (E2/E6).
-4. **Primeira etapa:** E0 (linha de base com as 5 classes de erro), depois E1 (extração equivalente).
+4. **Primeira etapa:** E0 (linha de base com as 5 classes de erro), depois E1 (extração equivalente). *(2026-12-17: continua sendo a próxima; **E0–E7 não foram iniciadas**. A memória fonética foi feita antes delas, por decisão do usuário, e por isso **não tem linha de base** nem medição de ganho: ver §10 e o plano de testes.)*
 5. **O que espera o benchmark de ASR:** hotwords, `ysProbs`/confiança, 2ª passagem, calibração final dos limiares (E7).
 6. **Risco residual:**
    - **Hoje:** é alto para homônimos e homófonos (resolução) e para homônimos nas notificações (`chatKey` por nome). Com qualquer contato, também há o risco de a abertura e a verificação aceitarem a conversa errada.
+   - **Acréscimo (memória fonética, 2026-12-17):** o risco de **enviar à pessoa errada não diminuiu** (a memória não toca a identidade do destino); o que ela acrescenta é o risco de um "sim" por engano validar uma variante errada. Mitigação implementada: a variante só gera "Você quis dizer X?" e a confirmação final continua; mitigação **não** demonstrada em uso real.
    - **Depois de E2–E6b:**
      - o ASR escrever o nome exato de outro contato que não é homófono, e o usuário confirmar sem perceber;
      - o deep link não se comportar como esperado (Q3; mitigado por interromper);

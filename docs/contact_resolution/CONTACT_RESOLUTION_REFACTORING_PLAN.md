@@ -1,12 +1,27 @@
-# CONTACT_RESOLUTION_REFACTORING_PLAN — plano incremental (v2.1)
-Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md). Os números de problema (#1–#16), seções (§) e questões (Q1–Q8) referem-se a ela. Testes: [plano de testes](CONTACT_RESOLUTION_TEST_PLAN.md). **Nada foi implementado.**
+# CONTACT_RESOLUTION_REFACTORING_PLAN — plano incremental (v2.2)
+Base: [arquitetura](CONTACT_RESOLUTION_ARCHITECTURE.md). Os números de problema (#1–#19), seções (§) e questões (Q1–Q11) referem-se a ela. Testes: [plano de testes](CONTACT_RESOLUTION_TEST_PLAN.md). Memória fonética (E8 parcial): [PHONETIC_MEMORY](PHONETIC_MEMORY.md).
+
+**v2.2 (2026-12-17): o plano foi sincronizado com o código (HEAD `07b95a5`).** As etapas **E0–E7 continuam não iniciadas**; só a **E8** foi **antecipada em parte** (memória fonética individual), fora da ordem do grafo e sem concluir seus critérios de aceite. Rótulos: **Implementado** · **Parcialmente implementado** · **Planejado** · **Pendente de validação** (definições na arquitetura, cabeçalho).
+
+## Estado por etapa (conferido no código em 2026-12-17)
+| Etapa | Estado | Como foi conferido (busca no código `app/src` e nos testes) | Observação |
+|---|---|---|---|
+| E0 Linha de base | **Planejada** | não existem `ContactResolutionEval.kt` nem `tools/contact_eval/`; `tools/` só tem `asr_bench` e `bench_pc.py` | `GoldenCorpusTest` (220 frases), `NameMatchingTest` e o harness de ASR **não** são a E0: não medem as 5 classes de erro nem usam agendas A–H |
+| E1 `ContactResolver` | **Planejada** | nenhuma ocorrência de `ContactResolver`/`ContactDecision`/`ContactQuery`/`CandidateEvidence`; a decisão está em `DialogManager.resolve` (privada) | a trava da memória fonética (`!top.learned`) está **dentro** dele e migra junto |
+| E2 Identidade da agenda | **Planejada** | nenhuma ocorrência de `lookupKey`, `AgendaRef`, `ContactDetailsProvider`, `LOOKUP_KEY`; a importação ainda lê só `DISPLAY_NAME` e ignora nome normalizado repetido (`PersonalizationRepository.kt:38-43`) | o banco **já está na v2** (memória fonética): a migração da E2 passa a ser **v2 → v3** |
+| E3 Grupos / abstenção | **Planejada** | nenhuma ocorrência de `HomophoneGroups`/`GroupKind`/`HOMONYM`/`HOMOPHONE` | a memória fonética **não** diferencia homófonos; usa regras de recusa (PHONETIC_MEMORY §4), não grupos |
+| E4 Correção + `CorrectionLog` | **Planejada** | nenhuma ocorrência de `OFFERED`/`heardNormalized`/`CorrectionLog`/`offeredContactId`; a tabela `correction` antiga só é escrita por `saveAlias` | `phonetic_event` registra eventos de variantes; **não** é o `CorrectionLog` |
+| E5 Fonética pt-BR + calibração | **Planejada** | `Phonetics.kt` e as regras de homofonia não foram alterados; sem calibração | os valores iniciais da memória (0,88/0,80, 2 ocasiões, 1 h, 0,6, 60 e 30 dias) **também** esperam calibração |
+| E6a/E6b/E6c Destino verificado e conferência sequencial | **Planejadas** | nenhuma ocorrência de `DestinationIdentity`/`DestinationEvidence`; `ChatOpener` e `NodeFinder.nameMatches` inalterados (título ≥ 0,85 ou prefixo; "já aberta" aceita) | **a validação técnica do destino continua inexistente**: a memória fonética não a substitui |
+| E7 Evidência do ASR | **Planejada** (futura, condicionada) | nenhuma ocorrência de `AsrEvidence`/`ysProbs`; `confidence = null` | ASR **sem alterações** (decisão mantida) |
+| **E8 Apelidos LEARNED** | **Parcialmente implementada** (antecipada) e **Pendente de validação** | `PhoneticMemory.kt`, `PersonalSignals`/`LearnedVariant`, `phonetic_*` (Room v2), ganchos e trava no `DialogManager`; 24 + 12 + 8 testes JVM | critérios de aceite: ver E8 abaixo. **Não marcada como concluída** |
 
 ## Princípios
 - **Uma etapa só começa quando as etapas de que depende estiverem concluídas pelos critérios de aceite delas.** Concluir não é "código escrito": é aceite medido.
 - **Mudança de comportamento só depois de uma etapa de extração equivalente** (E1).
 - **Rollback = git.** Cada etapa em branch própria, com merge só após o aceite. Não há mecanismo de reversão em tempo de execução como requisito arquitetural.
 - **Feature flag só com necessidade real em execução.** O único caso previsto é a E6a, que pode precisar de um modo de **observação** (calcular e registrar o nível de evidência sem mudar a decisão) para comparar no aparelho. Se isso couber em log de depuração, não criar flag.
-- **Migrações do Room** (v1 → v2…) são aditivas e compatíveis com os dados existentes, independentemente de flags. Testadas com `MigrationTestHelper` (`androidTest`).
+- **Migrações do Room** são aditivas e compatíveis com os dados existentes, independentemente de flags. Testadas com `MigrationTestHelper` (`androidTest`). *(2026-12-17: o banco já foi para a **v2** com a memória fonética (`MIGRATION_1_2`); as migrações previstas abaixo como "v1 → v2" passam a ser **v2 → v3** e seguintes. O `MigrationTest` existe e compila, mas **não foi executado**: ver plano de testes §0.)*
 - Não mexer no experimento de ASR (`tools/asr_bench`, `voice/bench/*`, `AsrExpActivity`).
 - **Sem dependência nova.** Sem classe/módulo além dos listados na arquitetura §11.1.
 
@@ -26,9 +41,10 @@ flowchart LR
   E6b --> E6c["E6c Confirmação contextual sequencial (reutiliza ChatReader/AudioOps)"]
   E6b --> E7["E7 Evidência do ASR — FUTURA, condicionada"]
   E5 --> E7
-  E4 --> E8["E8 Apelidos LEARNED — FUTURA, condicionada"]
+  E4 --> E8["E8 Apelidos LEARNED — FUTURA, condicionada (parcialmente antecipada em 2026-12-17)"]
 ```
 - A E3 pode usar as regras de homofonia iniciais e, depois, as refinadas na E5 (seta pontilhada). A E3 não espera a E5 inteira.
+- **Fora da ordem do grafo (2026-12-17):** a parte antecipada da E8 foi feita **sem** E1, E3 e E4, por decisão do usuário. Por isso ela usa tabelas próprias, mantém a trava no `DialogManager` e **não** tem linha de base (E0) nem medição de ganho. Isso é aceito como antecipação, **não** como atendimento da dependência `E4 → E8`: quando essas etapas existirem, a memória deve ser reencaixada (ver "Impacto da memória fonética" em cada etapa e na E8).
 - **E6b exige E3, E4 e E6a concluídas.** A v1 permitia iniciar a integração com o WhatsApp antes da desambiguação; isso foi corrigido.
 - **E6c exige a E6b.** Conferir candidatos abrindo as conversas por nome reproduziria o problema #4. Com homônimos, os dois "candidatos" seriam a mesma conversa.
 
@@ -45,6 +61,7 @@ flowchart LR
   Não há taxa única.
 - **Arquivos atuais lidos (não alterados):** `nlu/*`, `dialog/DialogManager.kt` (regra copiada), `whatsapp/ChatOpener.kt`, `accessibility/NodeFinder.kt`.
 - **Aceite:** tabela por classe e por estrato, com n e intervalo, registrada em `docs/testing/VALIDATION.md`. Inclui os casos-sentinela do código: homônimos colapsados (#1), "Natan Silva" aceitando "Nathan Silva" no título (#4), `chatKey` de homônimos (#14).
+- **Impacto da memória fonética (já implementada):** a E0 deve medir **com e sem** variantes aprendidas (a base sem memória é `PersonalSignals.NONE`, saída idêntica à antiga) para que o ganho da memória seja medido e a "seleção incorreta" não suba. Sem isso a E8 não fecha.
 
 ### E1 — Extrair `ContactResolver` (comportamento equivalente)
 - **Arquivos atuais:** `dialog/DialogManager.kt` (`resolve`, `announced`, `Resolution`, constantes, `rejected`), `nlu/ContactMatcher.kt` (`looseScore`).
@@ -52,7 +69,8 @@ flowchart LR
 - **O `DialogManager`** passa a só mapear decisão → estado e frase. O avaliador da E0 passa a usar o resolver real (fim da cópia).
 - **Critérios de aceite (todos):**
   - **testes unitários próprios** do `ContactResolver`: cada ramo (One, Ambiguous, Uncertain, NotFound, anunciado, recusado) e os casos medidos ("Natan"/"Natan Silva" com agenda B, "Camila CTF no ovo", "Luiz");
-  - os 53 do `DialogManagerTest`, o golden 220/220 e o `NameMatchingTest` **sem mudar nenhuma expectativa**;
+  - os 61 do `DialogManagerTest` (53 anteriores + 8 de aprendizado fonético), o golden 220/220, o `NameMatchingTest`, o `PhoneticVariantMatchingTest` e o `PhoneticMemoryTest` **sem mudar nenhuma expectativa**;
+  - **a trava da memória fonética migra intacta:** candidato `learned` nunca vira `Selected` sem confirmação (hoje `top.score ≥ 0,9 && !top.learned` em `DialogManager.resolve`; os testes `phonetic_*` e `safetyConstants_*` devem passar contra o `ContactResolver`);
   - comparação **item a item** com a E0: diferença zero (o arquivo de saída é idêntico);
   - revisão do diff confirmando que nenhuma constante ou condição mudou. Só mover o código não prova equivalência; quem prova é a comparação item a item.
 - **Risco:** o `announced()` depende do estado do diálogo → `announced`/`rejected` passam explicitamente na `ContactQuery`.
@@ -62,7 +80,7 @@ flowchart LR
   - `personalization/PersonalizationRepository.kt` (vira o `ContactDirectory` conceitual);
   - `data/Entities.kt` (`ContactEntity` ganha `lookupKey`, `systemId`, `active`);
   - `data/Daos.kt`;
-  - `data/AppDatabase.kt` (v1 → v2, migração aditiva);
+  - `data/AppDatabase.kt` (v2 → v3, migração aditiva; a v2 já existe por causa da memória fonética);
   - `nlu/ContactMatcher.kt` (`LexiconEntry` com `agenda`, `origin`);
   - `core/Contracts.kt` (`AgendaRef`, mais `ARCHITECTURE.md` §6 e `PROJECT_CONTEXT.md` no mesmo commit);
   - `di/AppGraph.kt` (sincronização no início + `ContentObserver`);
@@ -75,6 +93,7 @@ flowchart LR
   - números e atributos da agenda **não persistidos**, lidos na resolução (§9);
   - `RecentSenderLexicon` (§8): identidade pela notificação, sem associação por nome.
 - **Diferença explícita:** `AgendaRef` localiza o registro; o **destino** (`DestinationIdentity`) só aparece na E6a.
+- **Impacto da memória fonética:** `phonetic_variant` aponta para `contact.id` + nome cadastrado (`registeredKey`). Hoje o importador **nunca remove nem renomeia** a linha do contato (#2): um contato apagado ou renomeado na agenda continua no léxico com o nome antigo, e suas variantes continuam valendo. A regra "a variante só vale com o nome cadastrado atual" (`registeredKey`) está testada **no nível da memória** (`PhoneticMemoryTest`), mas **não** contra a sincronização real com a agenda, que ainda não existe. A E2 **precisa definir** o que acontece com as variantes em contato **removido, mesclado ou separado** (hoje **não definido** e **sem teste**), e a variante não pode sobreviver a uma associação cujo `contactId` passe a apontar para outra pessoa. Cenário pendente no plano de testes (renomeação/sincronização).
 - **Testes:** JVM com cursores falsos para cada evento do §5.4 e para vários números; `androidTest` de migração; latência do `refresh` com 2.000 contatos sintéticos.
 - **Aceite:**
   - com 2 "Maria Silva" na agenda, o léxico tem 2 entradas;
@@ -95,6 +114,7 @@ flowchart LR
   - atributo só com os 6 critérios do §7 (grupo/última interação **inválidos** para homônimos);
   - **sem atributo → abstenção** (`NeedsDisambiguation(ASK_IDENTIFIER)` → cancelar), nunca escolha arbitrária;
   - sigla isolada não vale como nome completo com palavras de nome vizinhas (#10).
+- **Impacto da memória fonética:** hoje ela se protege de homófonos por **regras de recusa** (nome cadastrado, pedaço de nome, forma validada para outro, implausível), não por grupo. Com os grupos, a recusa passa a incluir "forma que pertence a um membro de grupo HOMOPHONE" e o teste de homófonos com **grafias diferentes** (pendente) deve ser feito aqui.
 - **Testes:**
   - agenda B: Natan/Nathan Silva, nas frases h01–h04 e "…para o Natan";
   - agenda C: homônimos;
@@ -113,7 +133,8 @@ flowchart LR
   - correção dentro do mesmo grupo não repete o nome;
   - correção sem nome só exclui;
   - o log **não** alimenta decisão;
-  - nenhum texto de mensagem no log.
+  - nenhum texto de mensagem no log;
+  - **os ganchos da memória fonética** (`confirm`, `deny`, `correctContact`, `receiveChoice`) continuam sendo chamados com as mesmas evidências quando a correção virar nova resolução integral. Hoje a "correção" já suspende a associação recusada, mas **não** há registro de toda oferta (`OFFERED`) nem tipo de grupo.
 - **Testes:**
   - o cenário do §6 do pedido ("Você quer enviar para Nathan Silva?" → "Não, Natan Silva.");
   - correção depois da seleção;
@@ -132,6 +153,7 @@ flowchart LR
   - Recall@5 ≥ linha de base;
   - seleção incorreta ≤ linha de base em **cada** estrato;
   - colisões e homófonos relatados separadamente.
+- **Impacto da memória fonética:** os valores iniciais dela (nota 0,88/0,80; ≥ 0,85 de similaridade e ≥ 6 letras para "quase"; 2 ocasiões; 1 h; plausibilidade 0,6; 60 e 30 dias) também entram na calibração, **só** com o conjunto de desenvolvimento.
 
 ### E6a — Contratos de destino e integração da identidade (sem mudar decisões)
 - **Arquivos:**
@@ -151,6 +173,7 @@ flowchart LR
 - **Regras:** enviar, gravar, ler histórico e tocar áudio só com V3 (número aberto nesta operação) ou V2 (notificação específica); V0/V1 → interromper e informar; Q4 decide o caso sem número e sem notificação.
 - **Testes:** os cenários de identidade e execução do plano de testes §3.2, no JVM e no aparelho.
 - **Aceite:** conversa aberta incorretamente, leitura incorreta e envio incorreto = 0 nos estratos críticos (n mínimo por estrato); taxa de interrupção relatada (deve ser explicável: Q3).
+- **Impacto da memória fonética:** a validação técnica do destino é **independente** dela e **obrigatória**. Só depois da E6b existirá a "identificação independente e tecnicamente validada", que poderá entrar como nova fonte de evidência da memória (PHONETIC_MEMORY §9, item 2); até lá, ela aprende só com o diálogo.
 
 ### E6c — Confirmação contextual sequencial (arquitetura §5.5)
 - **Pré-requisitos:** E6b aceita. A conferência só é segura se cada candidato for aberto pela **sua** identidade de destino; antes da E6b, homônimos abririam a mesma conversa.
@@ -186,8 +209,19 @@ Só depois do benchmark de ASR decidir o modelo **e** de um experimento mostrar 
 - Nome vindo de hotword ou com probabilidade baixa → confirmação obrigatória.
 - `ysProbs` só depois de medir a correlação com erros reais.
 
-### E8 — Apelidos LEARNED (FUTURA, condicionada)
-Requisitos da arquitetura §10. Exige evidência experimental de ganho sem nova seleção incorreta. ~~Não antecipar.~~ **Antecipada em parte por decisão do usuário (2026-12-17): memória fonética individual, TD-22, [PHONETIC_MEMORY.md](PHONETIC_MEMORY.md)** — tabelas próprias (`phonetic_*`), não a tabela `alias`. Diferenças em relação ao §10: correção explícita valida de uma vez (confirmação/refazer exigem 2 ocasiões). **Ainda pendentes dos requisitos do §10:** visualização e exclusão pelo usuário (só existem `all()`/`clear()`, sem tela) e a medição de ganho sem aumento da seleção incorreta (E0/E5).
+### E8 — Apelidos LEARNED (FUTURA, condicionada) — **Parcialmente implementada (antecipada) e Pendente de validação**
+Requisitos da arquitetura §10. Exigia evidência experimental de ganho sem nova seleção incorreta. ~~Não antecipar.~~ **Antecipada em parte por decisão do usuário (2026-12-17): memória fonética individual, TD-22, [PHONETIC_MEMORY.md](PHONETIC_MEMORY.md)** — tabelas próprias (`phonetic_*`), **não** a tabela `alias`; `alias.source = LEARNED` continua nunca escrito. **A etapa não está concluída.**
+
+Critérios de aceite (arquitetura §10), conferidos no código:
+| Critério | Estado |
+|---|---|
+| ganho experimental sem aumentar a seleção incorreta | **Pendente** (sem E0/E5; só testes JVM de segurança; ganho não medido) |
+| ≥ 2 confirmações independentes, sem recusa no meio, fora de grupos | **Parcial**: ≥ 2 ocasiões ≥ 1 h sem recusa **implementado**; **diferença:** correção explícita valida de uma vez; "fora de grupos" **não** (sem E3; recusas por regra) |
+| rastreabilidade | **Implementado** (`phonetic_event`, `origin`, contadores) — **Pendente de validação** em banco real |
+| visualização e exclusão pelo usuário | **Pendente** (só `all()`/`clear()`, sem tela nem voz) |
+| nunca `Selected` sem confirmação | **Implementado** em JVM (nota < 0,9 + trava) — **Pendente de validação** em aparelho |
+
+**Antes de dar a E8 por concluída:** (1) tela/comando de voz para ver e apagar variantes e uso (e apagar ao remover contato); (2) medição com E0/E5 **com e sem** memória; (3) `MigrationTest` executado e migração conferida num banco real; (4) uso real acompanhado (aparelho) sem "Você quis dizer X?" indevido; (5) definição do destino das variantes na E2 (removido/mesclado/separado); (6) reencaixar a política no `ContactResolver` (E1) e no `CorrectionLog` (E4) sem mudar a trava.
 
 ## Arquivos novos (justificativa)
 | Arquivo | Etapa | Problema que resolve | Por que o existente não basta |
@@ -199,12 +233,15 @@ Requisitos da arquitetura §10. Exige evidência experimental de ganho sem nova 
 | tipos em `core/Contracts.kt` | E2/E6a | `whatsapp` precisa da identidade sem depender de `nlu` | não existe tipo de destino hoje |
 | `test/.../ContactResolutionEval.kt`, `tools/contact_eval/` | E0 | medir antes e depois | o harness do ASR pertence ao experimento e não pode ser alterado |
 
+**Arquivos já criados pela antecipação da E8** (2026-12-17, existem; não estavam neste plano): `personalization/PhoneticMemory.kt` (inclui `PhoneticLearning`, `PhoneticStore`, `RoomPhoneticStore`), `data/Migrations.kt`, `app/schemas/.../2.json` (gerado), `docs/contact_resolution/PHONETIC_MEMORY.md`; testes `PhoneticMemoryTest`, `PhoneticVariantMatchingTest`, `androidTest/MigrationTest.kt`. Mudanças em arquivos existentes: `Contracts.kt` (`ContactCandidate.learned`), `ContactMatcher.kt`, `DialogManager.kt`, `Entities.kt`, `Daos.kt`, `AppDatabase.kt`, `AppGraph.kt`, `build.gradle.kts`.
+
 ## Riscos técnicos
 | Risco | Mitigação |
 |---|---|
 | Mais perguntas e interrupções cansam o usuário | metas definidas em teste com usuários (Q8); perguntar só quando houver concorrência real |
 | Deep link não confiável em algum aparelho/versão (Q3) | interromper (falha segura); registrar; nunca cair na busca por nome para agir |
 | Notificações sem identificador estável (Q6) | grupos e última interação ficam inválidos para homônimos; resposta por notificação só ligada à chave da notificação |
-| Migração do Room | aditiva, testada; sem perda de apelidos |
+| Migração do Room | aditiva, testada; sem perda de apelidos. **Estado:** a v1 → v2 existe e foi conferida só contra os esquemas exportados (SQLite em Python); `MigrationTest` **não executado** (aparelho/emulador); migração em banco real **não** feita |
+| Variante aprendida errada (um "sim" por engano) | só gera "Você quis dizer X?"; nunca ação direta; 2 ocasiões para prova fraca; recusa suspende. **Não** demonstrado em uso real |
 | Agenda grande | índice por código fonético no `refresh`; medir |
 | Corpus pequeno | conjuntos dev/validação/final bloqueado; estratos com n mínimo |
